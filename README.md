@@ -10,11 +10,25 @@
 - [Диаграмма PNG](docs/diagrams/architecture.png), [SVG](docs/diagrams/architecture.svg), [Mermaid](docs/diagrams/architecture.mmd).
 - [Соответствие ТЗ](docs/compliance.md), [план реализации](docs/implementation-plan.md), [исходное задание](docs/assignment.txt).
 
-![Архитектура](docs/diagrams/architecture.png)
+## Схема микросервисов
+
+![Схема микросервисов ReWear: Catalog, Cart, Order, Notification, Auth и Image](docs/diagrams/architecture.png)
 
 Catalog → RabbitMQ → Cart; Cart/Order → RabbitMQ → Notification → **SignalR только WebSocket**, без SSE/Long Polling. Outbox событийный через PostgreSQL LISTEN/NOTIFY. Redis кеширует общую первую страницу. Фотографии — Image Service + локальный S3/SeaweedFS, выдача по ID через Nginx-кеш; распределённого CDN нет. Пресеты и page_id хранятся в Catalog. OpenTelemetry, Loki/Grafana и LGTM для логов, метрик и трейсов.
 
-План запуска: Compose и Minikube на одной машине. В репозитории архитектурная работа; приложение и конфигурации запуска — следующий этап.
+## Текущая реализация
+
+В папке [CatalogService](CatalogService) находится первый сервис на .NET 10. В решении четыре проекта: Domain, Application, Infrastructure и API. Для Catalog настроены PostgreSQL, EF Core, первая миграция и демонстрационные данные. Сценарий создания товара подготовлен в Application и Infrastructure. HTTP-маршрут администратора ещё в работе. Остальные пять сервисов описаны на схеме.
+
+Для локального запуска установите .NET 10 SDK и Docker с Compose.
+
+```sh
+cd CatalogService
+docker compose up -d --wait catalog-db
+dotnet run --project CatalogService.API --launch-profile http
+```
+
+API применит миграции и добавит недостающие демонстрационные записи при запуске. PostgreSQL доступен на `localhost:5433`, документ OpenAPI — на `http://localhost:5185/openapi/v1.json`. Параметры подключения из Compose и профиля Development предназначены для локальной разработки.
 
 Повторная генерация диаграммы:
 
