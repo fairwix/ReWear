@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+mkdir -p .local-go
+cd .local-go
+if [ ! -f private.pem ]; then
+  openssl genrsa -out private.pem 2048
+fi
+openssl rsa -in private.pem -pubout -out public.pem
+if [ ! -f services.env ]; then
+  {
+    echo "LOCAL_UID=$(id -u)"
+    echo "LOCAL_GID=$(id -g)"
+    for name in AUTH_DB_PASSWORD NOTIFICATION_DB_PASSWORD CART_SERVICE_KEY ORDER_SERVICE_KEY; do
+      value=$(openssl rand -hex 32)
+      echo "$name=$value"
+    done
+  } > services.env
+fi

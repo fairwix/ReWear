@@ -1,0 +1,72 @@
+services:
+  auth-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:?run scripts/setup-go.sh}
+      POSTGRES_DB: auth_db
+    volumes:
+      - auth-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "auth", "-d", "auth_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  notification-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: notification
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?run scripts/setup-go.sh}
+      POSTGRES_DB: notification_db
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "notification", "-d", "notification_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  auth:
+    build:
+      context: .
+      dockerfile: Go.Dockerfile
+      args:
+        SERVICE: AuthService
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    environment:
+      ADDR: ":8081"
+      DATABASE_URL: postgres://auth:${AUTH_DB_PASSWORD}@auth-db/auth_db?sslmode=disable
+      JWT_PRIVATE_KEY_FILE: /private.pem
+    volumes:
+      - ./.local-go/private.pem:/private.pem:ro
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      auth-db:
+        condition: service_healthy
+
+  notification:
+    build:
+      context: .
+      dockerfile: Go.Dockerfile
+      args:
+        SERVICE: NotificationService
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    environment:
+      ADDR: ":8082"
+      DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD}@notification-db/notification_db?sslmode=disable
+      JWT_PUBLIC_KEY_FILE: /public.pem
+      CART_SERVICE_KEY: ${CART_SERVICE_KEY:?run scripts/setup-go.sh}
+      ORDER_SERVICE_KEY: ${ORDER_SERVICE_KEY:?run scripts/setup-go.sh}
+    volumes:
+      - ./.local-go/public.pem:/public.pem:ro
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      notification-db:
+        condition: service_healthy
+
+volumes:
+  auth-data:
+  notification-data:
