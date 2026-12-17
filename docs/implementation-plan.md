@@ -4,7 +4,7 @@
 
 ## Этапы
 
-1. Создать Auth/Catalog/Cart/Order/Notification/Image на ASP.NET Core, миграции, Dockerfile; шесть PostgreSQL, RabbitMQ, Redis, SeaweedFS и демонстрационный LGTM.
+1. Создать Auth и Notification на Go, Catalog, Cart, Order и Image на ASP.NET Core; настроить схемы БД, Dockerfile, шесть PostgreSQL, RabbitMQ, Redis, SeaweedFS и демонстрационный LGTM.
 2. Auth: регистрация customer, bootstrap admin из Secret, PasswordHasher, RS256 JWT, проверки ролей/владельца в API, защита внутренних маршрутов сервисными ключами.
 3. Catalog: seed 20–30 вещей, публичная главная/каталог/пресеты, admin create/update, проверка image_id через Image; атомарные reserve/complete/release. Redis только общей первой страницы, TTL 60 с, DEL после правок и fallback.
 4. Cart: максимум 10, без дубликатов/резерва; CartItemAdded и CartItem одной транзакцией. Order: снимки/идемпотентность, сага, OrderReserved и итоговое событие, восстановление.
