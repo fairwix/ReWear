@@ -2,7 +2,7 @@ namespace CatalogService.Domain.Reservations;
 
 public class Reservation
 {
-    private const int MaxItemCount = 10;
+    public const int MaxItemCount = 10;
     private readonly List<ReservationItem> _items = new();
 
     public Guid OrderId { get; }

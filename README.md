@@ -18,7 +18,7 @@ Catalog → RabbitMQ → Cart; Cart/Order → RabbitMQ → Notification → **Si
 
 ## Текущая реализация
 
-В папке [CatalogService](CatalogService) находится первый сервис на .NET 10. В решении четыре проекта: Domain, Application, Infrastructure и API. Для Catalog настроены PostgreSQL, EF Core, первая миграция и демонстрационные данные. Сценарий создания товара подготовлен в Application и Infrastructure. HTTP-маршрут администратора ещё в работе.
+[CatalogService](CatalogService) работает на .NET 10, EF Core и PostgreSQL. Публичное API возвращает карточку товара, список с фильтрами и пагинацией, а также страницы каталога с пресетами. Администратор может создавать и редактировать товары. Внутреннее API возвращает товары по списку ID и поддерживает создание, подтверждение и снятие резервов. Изменения доступности по резервам сохраняются вместе с событиями outbox в одной транзакции.
 
 [AuthService](AuthService) и [NotificationService](NotificationService) написаны на Go. У каждого своя PostgreSQL. Notification принимает события Cart и Order через RabbitMQ, сохраняет историю и отправляет уведомления по WebSocket. [Запуск, тесты и примеры запросов](docs/go-services.md).
 
@@ -32,7 +32,7 @@ docker compose up -d --wait catalog-db
 dotnet run --project CatalogService.API --launch-profile http
 ```
 
-API применит миграции и добавит недостающие демонстрационные записи при запуске. PostgreSQL доступен на `localhost:5433`, документ OpenAPI — на `http://localhost:5185/openapi/v1.json`. Параметры подключения из Compose и профиля Development предназначены для локальной разработки.
+API применит миграции и добавит недостающие демонстрационные записи при запуске. PostgreSQL доступен на `localhost:5433`, Swagger UI открывается по адресу `http://localhost:5185/swagger`. Параметры подключения из Compose и профиля Development предназначены для локальной разработки.
 
 Повторная генерация диаграммы:
 

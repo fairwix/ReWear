@@ -3,3 +3,13 @@ __pycache__/
 .DS_Store
 .env
 .local-go/
+
+# .NET build and test output
+bin/
+obj/
+TestResults/
+*.user
+
+# Rider local settings
+.idea/
+*.sln.iml
