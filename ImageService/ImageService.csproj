@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Shared/Shared.csproj" />
+    <Content Include="../frontend/look.png;../frontend/stuff.png;../frontend/glamshop.png"
+             Link="seed/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="schema.sql" CopyToOutputDirectory="PreserveNewest" />
+    <PackageReference Include="AWSSDK.S3" Version="4.1.4.4" />
+    <PackageReference Include="SkiaSharp" Version="4.158.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.158.1" />
+  </ItemGroup>
+</Project>

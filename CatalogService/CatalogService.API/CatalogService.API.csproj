@@ -8,6 +8,8 @@
   </PropertyGroup>
 
     <ItemGroup>
+        <ProjectReference Include="../../Shared/Shared.csproj" />
+        <PackageReference Include="StackExchange.Redis" Version="2.9.32" />
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
         <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.3">
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

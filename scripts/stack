@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+./scripts/setup.sh
+exec docker compose --env-file .local-go/services.env -f compose.yaml "$@"

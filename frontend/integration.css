@@ -1,0 +1,171 @@
+#notice {
+  position: fixed;
+  bottom: 22px;
+  right: 3vw;
+  padding: 16px 24px;
+  color: white;
+  background: var(--ink);
+  z-index: 6;
+  max-width: 94vw;
+  font-weight: bold;
+  box-shadow: 5px 5px var(--hot);
+}
+[role='alert'] {
+  color: #a30049;
+  font-weight: bold;
+}
+[role='alert']:empty {
+  display: none;
+}
+.gate {
+  text-align: center;
+  width: min(90%, 430px);
+  margin: 14vh auto;
+}
+.gate h1 {
+  font: bold italic 86px 'Times New Roman';
+  text-transform: none;
+  color: var(--hot);
+  letter-spacing: -0.08em;
+}
+.gate .action,
+.locker .action {
+  margin: 24px 0;
+}
+.pass .barcode {
+  width: 37%;
+}
+.identity h2 {
+  font-size: clamp(16px, 1.8vw, 32px);
+}
+.portrait {
+  aspect-ratio: 1;
+}
+.locker,
+.basket,
+.row a,
+.copy,
+.receipt,
+.cart > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.order h2 {
+  margin-block: 28px;
+}
+.caption,
+.copy p,
+dd {
+  overflow-wrap: anywhere;
+}
+.row .pic {
+  flex: none;
+}
+.pic.single {
+  width: 100%;
+  object-fit: contain;
+}
+.pic.no-photo {
+  display: grid;
+  place-items: center;
+  background: var(--ice);
+  font: italic bold min(4vw, 36px) Georgia;
+  letter-spacing: -0.08em;
+  color: #a30049;
+}
+.poster .pic {
+  width: 100%;
+}
+.event {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding: 20px 0;
+  border-bottom: 1px dashed;
+}
+.event:hover,
+.pagination a:hover {
+  color: #aa0043;
+}
+.event small,
+.event strong {
+  grid-column: 1/-1;
+}
+.pagination {
+  display: flex;
+  gap: 1.6em;
+  align-items: center;
+  justify-content: center;
+  margin: 3vw auto;
+}
+.pagination a {
+  display: inline-flex;
+  align-items: center;
+  color: #ac0046;
+  min-height: 44px;
+  font-weight: bold;
+}
+.action:disabled {
+  opacity: 0.6;
+}
+form select,
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  font: 16px Arial;
+  display: block;
+  margin-top: 8px;
+  border: 1px solid;
+}
+form .line label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+form input {
+  min-width: 0;
+}
+dialog {
+  max-height: 88dvh;
+}
+#tabs {
+  column-gap: clamp(14px, 2vw, 40px);
+}
+.receipt strong {
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .event {
+    grid-template-columns: 1fr;
+  }
+  .identity h2 {
+    font-size: 5vw;
+  }
+  .row a {
+    min-width: 0;
+  }
+  .row strong {
+    white-space: nowrap;
+  }
+  .row .pic {
+    max-width: 90px;
+  }
+  #shop .line {
+    flex-wrap: wrap;
+  }
+  header nav a,
+  header nav button,
+  dialog .line button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 760px) {
+  .cover {
+    background-color: #ed1573;
+  }
+}
+
+.cover {
+  background-color: #ed1573;
+}

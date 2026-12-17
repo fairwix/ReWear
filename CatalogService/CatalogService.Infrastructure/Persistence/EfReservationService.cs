@@ -162,12 +162,18 @@ public class EfReservationService(CatalogDbContext context) : IReservationServic
 
     private void AddAvailabilityEvent(Availability availability, DateTimeOffset now)
     {
-        var payload = JsonSerializer.Serialize(new
+        var payload = new
         {
             product_id = availability.ProductId,
             status = availability.Status.ToString().ToUpperInvariant(),
             version = availability.Version
+        };
+        var id = Guid.NewGuid();
+        var envelope = JsonSerializer.Serialize(new
+        {
+            event_id = id, aggregate_id = availability.ProductId, event_type = AvailabilityChanged,
+            schema_version = 1, occurred_at = now, payload, traceparent = System.Diagnostics.Activity.Current?.Id
         });
-        context.OutboxEvents.Add(new OutboxEvent(Guid.NewGuid(), availability.ProductId, AvailabilityChanged, payload, now));
+        context.OutboxEvents.Add(new OutboxEvent(id, availability.ProductId, AvailabilityChanged, envelope, now));
     }
 }

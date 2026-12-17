@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export GOWORK=off
 cd "$(dirname "$0")/.."
 work=$(mktemp -d /tmp/rewear.XXXXXXXX)
 cleanup() {

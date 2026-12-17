@@ -1,43 +1,57 @@
-# ReWear — магазин винтажной одежды
+# ReWear
 
-Лабораторная №6: проектирование микросервисной архитектуры. **Шесть сервисов:** Catalog, Cart, Order, Notification, Auth и Image; своя PostgreSQL у каждого. Order — оркестратор покупки. Роли customer/admin, максимум 10 вещей, резерв только при оформлении.
+Магазин винтажной одежды. Каждая вещь существует в одном экземпляре. Корзина вмещает до десяти вещей. Резерв появляется при оформлении, оплата тестовая.
 
-**Согласование:** исходное ТЗ допускает 3–5 микросервисов. Запрошенный вариант из шести нужно согласовать с преподавателем.
+В проекте **шесть микросервисов по [отчёту](docs/report.md)**. В [исходном задании](docs/assignment.txt) указан предел 3–5. Вариант с отдельным Image требует согласования с преподавателем.
 
-## Материалы
+## Локальный запуск
 
-- [Отчёт по всем пунктам ТЗ](docs/report.md).
-- [Диаграмма PNG](docs/diagrams/architecture.png), [SVG](docs/diagrams/architecture.svg), [Mermaid](docs/diagrams/architecture.mmd).
-- [Соответствие ТЗ](docs/compliance.md), [план реализации](docs/implementation-plan.md), [исходное задание](docs/assignment.txt).
-
-## Схема микросервисов
-
-![Схема микросервисов ReWear: Catalog, Cart, Order, Notification, Auth и Image](docs/diagrams/architecture.png)
-
-Catalog → RabbitMQ → Cart; Cart/Order → RabbitMQ → Notification → **SignalR только WebSocket**, без SSE/Long Polling. Outbox событийный через PostgreSQL LISTEN/NOTIFY. Redis кеширует общую первую страницу. Фотографии — Image Service + локальный S3/SeaweedFS, выдача по ID через Nginx-кеш; распределённого CDN нет. Пресеты и page_id хранятся в Catalog. OpenTelemetry, Loki/Grafana и LGTM для логов, метрик и трейсов.
-
-## Текущая реализация
-
-[CatalogService](CatalogService) работает на .NET 10, EF Core и PostgreSQL. Публичное API возвращает карточку товара, список с фильтрами и пагинацией, а также страницы каталога с пресетами. Администратор может создавать и редактировать товары. Внутреннее API возвращает товары по списку ID и поддерживает создание, подтверждение и снятие резервов. Изменения доступности по резервам сохраняются вместе с событиями outbox в одной транзакции.
-
-[AuthService](AuthService) и [NotificationService](NotificationService) написаны на Go. У каждого своя PostgreSQL. Notification принимает события Cart и Order через RabbitMQ, сохраняет историю и отправляет уведомления по WebSocket. [Запуск, тесты и примеры запросов](docs/go-services.md).
-
-### Запуск Catalog
-
-Для локального запуска установите .NET 10 SDK и Docker с Compose.
+Из корня репозитория на macOS или Linux с Docker Compose v2 и OpenSSL выполните
 
 ```sh
-cd CatalogService
-docker compose up -d --wait catalog-db
-dotnet run --project CatalogService.API --launch-profile http
+./scripts/stack up -d --build --wait
 ```
 
-API применит миграции и добавит недостающие демонстрационные записи при запуске. PostgreSQL доступен на `localhost:5433`, Swagger UI открывается по адресу `http://localhost:5185/swagger`. Параметры подключения из Compose и профиля Development предназначены для локальной разработки.
+- [Магазин](http://127.0.0.1:8090/) открывается через Nginx.
+- [Дашборд ReWear](http://127.0.0.1:3301/d/rewear/rewear) показывает метрики и логи. В Grafana Explore доступны Loki и Tempo. Первое появление метрик может занять минуту.
+- Для других портов используйте `SHOP_PORT=18090 GRAFANA_PORT=13301 ./scripts/stack up -d --build --wait`.
 
-Повторная генерация диаграммы:
+Скрипт один раз создаёт ключи и пароли в `.local-go/` и передаёт их Compose. Эта папка исключена из Git. Сохраните её вместе с локальными томами. Новый набор паролей не подходит к уже созданным базам.
+
+| Вход | Роль | Пароль в `.local-go/services.env` |
+|---|---|---|
+| `one@rewear.test`, `two@rewear.test` | Покупатель | `DEMO_PASSWORD` |
+| `admin@rewear.test` | Администратор | `ADMIN_PASSWORD` |
+
+Можно сразу зарегистрировать собственного покупателя. Вход действует 15 минут. JWT хранится в памяти вкладки, после перезагрузки страницы требуется новый вход. Уведомления и покупки сохраняются в БД.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r scripts/requirements.txt
-.venv/bin/python scripts/render_diagram.py
+./scripts/stack ps
+./scripts/stack logs --tail 50 order catalog cart
+./scripts/stack down
 ```
+
+Остановка сохраняет тома. При первом запуске каталог получает 21 вещь и шесть пресетов. В [интерфейсе](frontend) используются предоставленные обложка, фотографии, шрифты и стили ReWear. Для демонстрации шесть моделей представлены также в другом размере с отдельным ID. Три исходных листа фотографий сохраняются в S3, нужный фрагмент показывает CSS. Администратор загружает отдельную фотографию для каждой новой вещи.
+
+## Что проверить в браузере
+
+1. Откройте каталог, выберите пресет и вещь. После входа добавьте её в корзину. Откройте эту же вещь под другим покупателем в другом окне.
+2. Выберите «Отказ банка». Вещь вернётся в продажу, а корзина сохранится. Повторите покупку с успешной оплатой. У второго покупателя изменится доступность. История заказов и уведомления находятся в профиле.
+3. Войдите администратором. Из профиля добавьте вещь с JPEG, PNG или WebP до 5 МБ. На карточке доступной вещи нажмите «Изменить». У проданной или зарезервированной вещи редактирование закрыто.
+
+## Устройство
+
+![Архитектура ReWear](docs/diagrams/architecture.png)
+
+| Сервис | Стек | Ответственность |
+|---|---|---|
+| [Auth](AuthService) | Go | Регистрация, блокировка, роли, выпуск JWT RS256 |
+| [Catalog](CatalogService) | ASP.NET Core, EF Core | Карточки, пресеты, Redis, администрирование и транзакционные резервы |
+| [Cart](CartService) | ASP.NET Core | Корзина, проверка наличия, персональные события по версии остатка |
+| [Order](OrderService) | ASP.NET Core | Снимки цен, ключ повторного запроса, оплата, восстановление покупки |
+| [Notification](NotificationService) | Go | История, попытки доставки, SignalR JSON через WebSocket с Resume и Ack |
+| [Image](ImageService) | ASP.NET Core | Проверка фото, метаданные и объекты в SeaweedFS |
+
+У каждого сервиса своя PostgreSQL. [Общая библиотека .NET](Shared) содержит проверку токенов, HTTP-клиент, телеметрию и издателя RabbitMQ. У Catalog, Cart и Order свои таблицы outbox и подписки LISTEN. Поиск незавершённых заказов каждые пять секунд выполняет только Order. Браузер обновляет состояние по push и при открытии экрана.
+
+[HTTP и события](docs/report.md#42-семь-межсервисных-http-endpoints) · [Запуск Minikube и результаты проверок](docs/verification.md) · [Отдельные проверки Go](docs/go-services.md) · [Соответствие ТЗ](docs/compliance.md) · [Диаграмма Mermaid](docs/diagrams/architecture.mmd)

@@ -1,6 +1,14 @@
-@CatalogService.API_HostAddress = http://localhost:5185
+@gateway = http://127.0.0.1:8090
 
-GET {{CatalogService.API_HostAddress}}/weatherforecast/
+GET {{gateway}}/api/catalog/pages/home
 Accept: application/json
 
 ###
+
+GET {{gateway}}/api/products?page=1&page_size=20&sort=price_asc
+Accept: application/json
+
+###
+
+GET {{gateway}}/api/products/40000000-0000-0000-0000-000000000010
+Accept: application/json

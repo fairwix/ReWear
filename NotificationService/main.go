@@ -27,6 +27,8 @@ type service struct {
 }
 
 func main() {
+	api.HealthCommand()
+	api.Telemetry("notification")
 	pem, err := os.ReadFile(api.Env("JWT_PUBLIC_KEY_FILE"))
 	if err != nil {
 		log.Fatal(err)

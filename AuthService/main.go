@@ -40,7 +40,24 @@ func (c *credentials) valid() bool {
 }
 
 func main() {
+	api.HealthCommand()
+	api.Telemetry("auth")
 	db := api.Database(schema)
+	if os.Getenv("BOOTSTRAP_DEMO") == "1" && len(os.Args) == 1 {
+		for _, seed := range []struct{ email, password, role string }{
+			{"admin@rewear.test", api.Env("ADMIN_PASSWORD"), "admin"},
+			{"one@rewear.test", api.Env("DEMO_PASSWORD"), "customer"},
+			{"two@rewear.test", api.Env("DEMO_PASSWORD"), "customer"},
+		} {
+			c := credentials{seed.email, seed.password}
+			if !c.valid() {
+				log.Fatal("invalid bootstrap credentials")
+			}
+			if _, err := create(context.Background(), db, c, seed.role); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				log.Fatal("bootstrap failed")
+			}
+		}
+	}
 	if len(os.Args) == 2 && os.Args[1] == "create-admin" {
 		c := credentials{api.Env("ADMIN_EMAIL"), api.Env("ADMIN_PASSWORD")}
 		if !c.valid() {
@@ -72,7 +89,7 @@ func routes(db *pgxpool.Pool, key *rsa.PrivateKey) http.Handler {
 	}
 	a := auth{db, key, dummy}
 	mux := http.NewServeMux()
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, 10)
 	limited := func(handler http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			select {

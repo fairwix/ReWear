@@ -10,13 +10,15 @@ namespace CatalogService.API.Controllers;
 [Route("api/admin/products")]
 public class AdminProductsController : ControllerBase
 {
+    private readonly PageCache _cache;
     private readonly CreateProductHandler _handler;
     private readonly UpdateProductHandler _updateHandler;
 
     public AdminProductsController(
-        CreateProductHandler handler,
+        PageCache cache, CreateProductHandler handler,
         UpdateProductHandler updateHandler)
     {
+        _cache = cache;
         _handler = handler;
         _updateHandler = updateHandler;
     }
@@ -36,7 +38,7 @@ public class AdminProductsController : ControllerBase
         ValidateOptionalText("condition", body.Condition);
 
         var price = body.PriceMinor ?? body.LegacyPriceMinor;
-        if (price is null or <= 0)
+        if (price is null or <= 0 or > 100000000000)
         {
             ModelState.AddModelError("price_minor", "Цена должна быть больше нуля.");
         }
@@ -63,6 +65,7 @@ public class AdminProductsController : ControllerBase
         };
 
         var result = await _handler.HandleAsync(request, cancellationToken);
+        await _cache.Clear();
         var response = new CreateProductResponse()
         {
             ProductId = result.ProductId,
@@ -91,7 +94,7 @@ public class AdminProductsController : ControllerBase
         ValidateOptionalText("brand", body.Brand);
         ValidateOptionalText("condition", body.Condition);
 
-        if (body.PriceMinor <= 0)
+        if (body.PriceMinor is <= 0 or > 100000000000)
         {
             ModelState.AddModelError("price_minor", "Цена должна быть больше нуля.");
         }
@@ -122,6 +125,7 @@ public class AdminProductsController : ControllerBase
         switch (result)
         {
             case UpdateProductResult.Updated:
+                await _cache.Clear();
                 return Ok(new UpdateProductResponse { ProductId = id });
             case UpdateProductResult.NotFound:
                 return NotFound();

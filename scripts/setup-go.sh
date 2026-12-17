@@ -7,7 +7,9 @@ cd .local-go
 if [ ! -f private.pem ]; then
   openssl genrsa -out private.pem 2048
 fi
-openssl rsa -in private.pem -pubout -out public.pem
+if [ ! -f public.pem ] || [ private.pem -nt public.pem ]; then
+  openssl rsa -in private.pem -pubout -out public.pem
+fi
 if [ ! -f services.env ]; then
   {
     echo "LOCAL_UID=$(id -u)"
