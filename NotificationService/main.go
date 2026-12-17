@@ -39,6 +39,9 @@ func main() {
 	if s.cartKey == s.orderKey {
 		log.Fatal("service keys must be different")
 	}
+	if url := os.Getenv("RABBITMQ_URL"); url != "" {
+		go s.consumeEvents(context.Background(), url)
+	}
 	api.Run("127.0.0.1:8082", s.routes())
 }
 

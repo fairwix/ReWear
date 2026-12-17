@@ -33,7 +33,7 @@ export GORACE="log_path=$work/race halt_on_error=1"
 DATABASE_URL="dbname=auth_test" "$work/auth" create-admin
 DATABASE_URL="dbname=auth_test" JWT_PRIVATE_KEY_FILE="$work/private.pem" ADDR=$AUTH_ADDR "$work/auth" > "$work/auth.log" &
 auth_pid=$!
-DATABASE_URL="dbname=notification_test" JWT_PUBLIC_KEY_FILE="$work/public.pem" ADDR=$NOTIFICATION_ADDR "$work/notification" > "$work/notification.log" &
+DATABASE_URL="dbname=notification_test" JWT_PUBLIC_KEY_FILE="$work/public.pem" ADDR=$NOTIFICATION_ADDR RABBITMQ_URL=${REWEAR_TEST_RABBITMQ_URL:-} "$work/notification" > "$work/notification.log" &
 notification_pid=$!
 for addr in "$AUTH_ADDR" "$NOTIFICATION_ADDR"; do
   tries=0

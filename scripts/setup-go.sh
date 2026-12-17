@@ -18,3 +18,7 @@ if [ ! -f services.env ]; then
     done
   } > services.env
 fi
+if ! grep -q '^RABBITMQ_PASSWORD=' services.env; then
+  value=$(openssl rand -hex 32)
+  printf 'RABBITMQ_PASSWORD=%s\n' "$value" >> services.env
+fi

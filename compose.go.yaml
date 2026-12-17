@@ -1,4 +1,18 @@
 services:
+  rabbitmq:
+    image: rabbitmq:4.2
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: rewear
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run scripts/setup-go.sh}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "gosu", "rabbitmq", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
   auth-db:
     image: postgres:17
     environment:
@@ -59,6 +73,7 @@ services:
       JWT_PUBLIC_KEY_FILE: /public.pem
       CART_SERVICE_KEY: ${CART_SERVICE_KEY:?run scripts/setup-go.sh}
       ORDER_SERVICE_KEY: ${ORDER_SERVICE_KEY:?run scripts/setup-go.sh}
+      RABBITMQ_URL: amqp://rewear:${RABBITMQ_PASSWORD:?run scripts/setup-go.sh}@rabbitmq:5672/
     volumes:
       - ./.local-go/public.pem:/public.pem:ro
     ports:
@@ -66,7 +81,10 @@ services:
     depends_on:
       notification-db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
 
 volumes:
   auth-data:
   notification-data:
+  rabbitmq-data:

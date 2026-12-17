@@ -20,7 +20,7 @@ Catalog → RabbitMQ → Cart; Cart/Order → RabbitMQ → Notification → **Si
 
 В папке [CatalogService](CatalogService) находится первый сервис на .NET 10. В решении четыре проекта: Domain, Application, Infrastructure и API. Для Catalog настроены PostgreSQL, EF Core, первая миграция и демонстрационные данные. Сценарий создания товара подготовлен в Application и Infrastructure. HTTP-маршрут администратора ещё в работе.
 
-[AuthService](AuthService) и [NotificationService](NotificationService) написаны на Go. У каждого своя PostgreSQL. Пока RabbitMQ нет, события Cart и Order можно передать через внутренний HTTP-маршрут. [Запуск, тесты и примеры запросов](docs/go-services.md).
+[AuthService](AuthService) и [NotificationService](NotificationService) написаны на Go. У каждого своя PostgreSQL. Notification принимает события Cart и Order через RabbitMQ, сохраняет историю и отправляет уведомления по WebSocket. [Запуск, тесты и примеры запросов](docs/go-services.md).
 
 ### Запуск Catalog
 

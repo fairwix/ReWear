@@ -1,6 +1,6 @@
 # Auth и Notification
 
-Сервисы запускаются независимо. Auth слушает порт 8081, Notification — 8082. Каждый при старте создаёт таблицы из своего `schema.sql`. Для проверки не нужны Catalog, Redis или RabbitMQ.
+Сервисы запускаются независимо. Auth слушает порт 8081, Notification — 8082. Каждый при старте создаёт таблицы из своего `schema.sql`. Для базовой проверки нужны только эти сервисы и PostgreSQL.
 
 ## Проверить одной командой
 
@@ -13,6 +13,8 @@
 Нужны Go 1.26+, компилятор C для `-race`, OpenSSL, curl и PostgreSQL 14+ с командами `initdb`, `createdb` и `pg_ctl` в PATH. Скрипт создаёт временный кластер на отдельном Unix-сокете, две БД и ключи, запускает оба сервиса на 18081 и 18082. При выходе он останавливает процессы и удаляет временные данные.
 
 [Сквозной тест](../tests/services_test.go) проверяет регистрацию, повторный email, роли, вход, блокировку, доступ к истории, доставку и восстановление WebSocket, параллельные события и дубли. Для быстрых проверок без БД есть `go test ./...`, при этом сквозной тест пропускается.
+
+Чтобы проверить и AMQP, запустите отдельный пустой экземпляр RabbitMQ и передайте его URL, включая реквизиты доступа, через переменную `REWEAR_TEST_RABBITMQ_URL` при запуске `./scripts/test-go.sh`. Этот тест проверяет сохранение уведомления, повторную доставку и попадание повреждённого сообщения в `notifications.dead`.
 
 ## Запустить для разработки
 
@@ -79,10 +81,12 @@ docker compose --env-file .local-go/services.env -f compose.go.yaml run --rm -e 
 
 Для Catalog и других API используйте `.local-go/public.pem`, алгоритм RS256, issuer `rewear-auth`, audience `rewear-api`, sub с UUID пользователя и role со значением customer или admin. В ASP.NET Core при отключённом MapInboundClaims задайте RoleClaimType равным `role`. Приватный ключ нужен только Auth. Выход на клиенте удаляет токен и закрывает соединение. Выданный JWT действует до exp, максимум 15 минут.
 
-## WebSocket и будущий RabbitMQ
+## WebSocket и RabbitMQ
 
 Используйте клиент SignalR с JSON, `skipNegotiation: true`, `HttpTransportType.WebSockets` и `accessTokenFactory`. Адрес хаба — `/hubs/notifications` на том же origin через прокси. При прямом подключении из Node.js укажите полный URL сервиса. После старта или переподключения вызовите `Resume(after_sequence)`, при первом входе передайте 0. Обработав `NotificationCreated`, сохраните курсор отдельно для пользователя и вызовите `Ack(sequence)`. При истечении JWT потребуется новый вход. Сейчас предусмотрена одна реплика Notification.
 
-Внутренний POST /internal/events нужен для локальной проверки. Не публикуйте его через Gateway. Ключ Cart разрешает CartItemAdded и CartItemAvailabilityChanged, ключ Order — OrderReserved, OrderConfirmed и OrderCancelled. [Поля событий и routing keys](report.md#44-события-и-outbox-без-polling) согласованы с отчётом.
+При заданном `RABBITMQ_URL` Notification подписывается на `notifications.events` в обменнике `shop.events`. Docker Compose поднимает брокер и передаёт URL сервису. Для подключения существующего брокера задайте URL в окружении Notification.
 
-Будущий consumer может декодировать сообщение в Event и вызвать [Process](../NotificationService/events.go). При nil можно подтвердить доставку, в том числе для дубля. Невалидное событие возвращает errInvalid, сбой БД требует повторной доставки. Подключения к брокеру и автоматической отправки из Cart или Order пока нет.
+Consumer подтверждает доставку после сохранения или распознавания дубля. Некорректные события уходят в `notifications.dead`. При сбое БД consumer закрывает соединение и повторяет подключение с задержкой, поэтому брокер возвращает неподтверждённое событие в очередь. [Поля событий и ключи маршрутизации](report.md#44-события-и-outbox-без-polling).
+
+Внутренний `POST /internal/events` остаётся доступен для локальной проверки. Держите его за пределами публичных маршрутов Gateway. Ключ Cart разрешает события корзины, ключ Order — события заказа.
