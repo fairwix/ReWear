@@ -1,0 +1,36 @@
+multitenancy_enabled: false
+server:
+  http_listen_port: 9090
+  grpc_listen_port: 9195
+  log_level: warn
+common:
+  storage:
+    backend: filesystem
+blocks_storage:
+  filesystem:
+    dir: /data/mimir/blocks
+  tsdb:
+    dir: /data/mimir/tsdb
+  bucket_store:
+    sync_dir: /data/mimir/sync
+ruler_storage:
+  filesystem:
+    dir: /data/mimir/rules
+alertmanager_storage:
+  filesystem:
+    dir: /data/mimir/alerts
+ingester:
+  ring:
+    replication_factor: 1
+    kvstore:
+      store: inmemory
+store_gateway:
+  sharding_ring:
+    replication_factor: 1
+    kvstore:
+      store: inmemory
+usage_stats:
+  enabled: false
+
+memberlist:
+  bind_port: 7955

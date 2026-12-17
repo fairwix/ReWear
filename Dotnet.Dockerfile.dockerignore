@@ -1,0 +1,13 @@
+**
+!ReWear.sln
+!Shared/**
+!CartService/**
+!OrderService/**
+!ImageService/**
+!CatalogService/**
+!frontend/look.png
+!frontend/stuff.png
+!frontend/glamshop.png
+**/bin
+**/obj
+**/.idea

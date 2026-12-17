@@ -1,0 +1,291 @@
+name: rewear-shop
+x-db: &db
+  image: postgres:17-alpine
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+services:
+  auth-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD}
+      POSTGRES_DB: auth_db
+    volumes: [auth-data:/var/lib/postgresql/data]
+
+  notification-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: notification
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      POSTGRES_DB: notification_db
+    volumes: [notification-data:/var/lib/postgresql/data]
+
+  catalog-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: catalog
+      POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD}
+      POSTGRES_DB: catalog_db
+    volumes: [catalog-data:/var/lib/postgresql/data]
+
+  cart-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: cart
+      POSTGRES_PASSWORD: ${CART_DB_PASSWORD}
+      POSTGRES_DB: cart_db
+    volumes: [cart-data:/var/lib/postgresql/data]
+
+  order-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: order
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD}
+      POSTGRES_DB: order_db
+    volumes: [order-data:/var/lib/postgresql/data]
+
+  image-db:
+    <<: *db
+    environment:
+      POSTGRES_USER: image
+      POSTGRES_PASSWORD: ${IMAGE_DB_PASSWORD}
+      POSTGRES_DB: image_db
+    volumes: [image-data:/var/lib/postgresql/data]
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: rewear
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes: [rabbit-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 6s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 5
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.58
+    command: ["mini", "-dir=/data", "-ip=seaweedfs", "-ip.bind=0.0.0.0", "-bucket=rewear", "-admin.ui=false"]
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+    volumes: [objects:/data]
+    healthcheck:
+      test: ["CMD", "curl", "-s", "-o", "/dev/null", "http://localhost:8333/"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
+  lgtm:
+    build: ./observability
+    image: rewear-lgtm:local
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3301}:3000"]
+    volumes: [telemetry:/data]
+
+  auth:
+    image: rewear-auth:local
+    build:
+      context: .
+      dockerfile: Go.Dockerfile
+      args:
+        SERVICE: AuthService
+    restart: on-failure
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    volumes: ["./.local-go/private.pem:/private.pem:ro"]
+    environment:
+      ADDR: ":8080"
+      DATABASE_URL: postgres://auth:${AUTH_DB_PASSWORD}@auth-db/auth_db?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      BOOTSTRAP_DEMO: "1"
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      DEMO_PASSWORD: ${DEMO_PASSWORD}
+      JWT_PRIVATE_KEY_FILE: /private.pem
+    depends_on:
+      auth-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/service", "health"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 4s
+      retries: 5
+
+  notification:
+    image: rewear-notification:local
+    build:
+      context: .
+      dockerfile: Go.Dockerfile
+      args:
+        SERVICE: NotificationService
+    restart: on-failure
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    environment:
+      JWT_PUBLIC_KEY_FILE: /public.pem
+      DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD}@notification-db/notification_db?sslmode=disable
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      ADDR: ":8080"
+      RABBITMQ_URL: amqp://rewear:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      CART_SERVICE_KEY: ${CART_SERVICE_KEY}
+      ORDER_SERVICE_KEY: ${ORDER_SERVICE_KEY}
+    depends_on:
+      notification-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "/service", "health"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 4s
+      retries: 5
+
+  catalog:
+    image: rewear-catalog:local
+    build:
+      context: .
+      dockerfile: Dotnet.Dockerfile
+      args:
+        PROJECT: CatalogService/CatalogService.API
+    restart: on-failure
+    command: ["CatalogService.API.dll"]
+    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    environment:
+      JWT_PUBLIC_KEY_FILE: /public.pem
+      ConnectionStrings__CatalogDb: Host=catalog-db;Database=catalog_db;Username=catalog;Password=${CATALOG_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4317
+      RABBITMQ_URL: amqp://rewear:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      InternalApi__CartServiceKey: ${CART_SERVICE_KEY}
+      InternalApi__OrderServiceKey: ${ORDER_SERVICE_KEY}
+      ImageService__ServiceKey: ${CATALOG_SERVICE_KEY}
+      ImageService__BaseUrl: http://image:8080
+      REDIS_URL: redis:6379
+    depends_on:
+      catalog-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/localhost/8080; printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 4s
+      retries: 5
+
+  cart:
+    image: rewear-cart:local
+    build:
+      context: .
+      dockerfile: Dotnet.Dockerfile
+      args:
+        PROJECT: CartService
+    restart: on-failure
+    command: ["CartService.dll"]
+    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    environment:
+      JWT_PUBLIC_KEY_FILE: /public.pem
+      DATABASE_URL: Host=cart-db;Database=cart_db;Username=cart;Password=${CART_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4317
+      RABBITMQ_URL: amqp://rewear:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      CART_SERVICE_KEY: ${CART_SERVICE_KEY}
+      ORDER_SERVICE_KEY: ${ORDER_SERVICE_KEY}
+      CATALOG_URL: http://catalog:8080
+    depends_on:
+      cart-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/localhost/8080; printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 4s
+      retries: 5
+
+  order:
+    image: rewear-order:local
+    build:
+      context: .
+      dockerfile: Dotnet.Dockerfile
+      args:
+        PROJECT: OrderService
+    restart: on-failure
+    command: ["OrderService.dll"]
+    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    environment:
+      JWT_PUBLIC_KEY_FILE: /public.pem
+      DATABASE_URL: Host=order-db;Database=order_db;Username=order;Password=${ORDER_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4317
+      RABBITMQ_URL: amqp://rewear:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      ORDER_SERVICE_KEY: ${ORDER_SERVICE_KEY}
+      CATALOG_URL: http://catalog:8080
+      CART_URL: http://cart:8080
+    depends_on:
+      order-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/localhost/8080; printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 4s
+      retries: 5
+
+  image:
+    image: rewear-image:local
+    build:
+      context: .
+      dockerfile: Dotnet.Dockerfile
+      args:
+        PROJECT: ImageService
+    restart: on-failure
+    command: ["ImageService.dll"]
+    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    environment:
+      JWT_PUBLIC_KEY_FILE: /public.pem
+      DATABASE_URL: Host=image-db;Database=image_db;Username=image;Password=${IMAGE_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4317
+      CATALOG_SERVICE_KEY: ${CATALOG_SERVICE_KEY}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      S3_URL: http://seaweedfs:8333
+    depends_on:
+      image-db: {condition: service_healthy}
+      seaweedfs: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/localhost/8080; printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 4s
+      retries: 5
+
+  gateway:
+    build: ./frontend
+    image: rewear-gateway:local
+    ports: ["127.0.0.1:${SHOP_PORT:-8090}:80"]
+    depends_on: [auth, catalog, cart, order, notification, image]
+    volumes: ["./frontend:/usr/share/nginx/html:ro"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  auth-data:
+  notification-data:
+  catalog-data:
+  cart-data:
+  order-data:
+  image-data:
+  rabbit-data:
+  objects:
+  telemetry:

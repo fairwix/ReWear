@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/fairwix/ReWear/internal/api"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
 )
 
 // В канале только сигнал. Сами сообщения всегда читаются из БД по порядку.
@@ -92,6 +93,9 @@ func (s *service) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
+	active, _ := otel.Meter("rewear").Int64UpDownCounter("ws.connections")
+	active.Add(r.Context(), 1)
+	defer active.Add(context.Background(), -1)
 	ctx, cancel := context.WithDeadline(r.Context(), c.ExpiresAt.Time)
 	defer cancel()
 	hello, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -187,6 +191,8 @@ func (s *service) deliver(ctx context.Context, conn *websocket.Conn, connection 
 		now := time.Now()
 		sent = &now
 		status = "SENT"
+		delay, _ := otel.Meter("rewear").Float64Histogram("notification.delay")
+		delay.Record(ctx, time.Since(item.CreatedAt).Seconds())
 	}
 	// После обрыва клиентского соединения всё равно фиксируем попытку.
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)

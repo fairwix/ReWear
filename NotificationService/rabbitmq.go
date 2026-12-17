@@ -9,6 +9,9 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -114,6 +117,16 @@ func (s *service) processDelivery(ctx context.Context, delivery amqp.Delivery) e
 		return delivery.Reject(false)
 	}
 
+	var parent string
+	switch raw := delivery.Headers["traceparent"].(type) {
+	case string:
+		parent = raw
+	case []byte:
+		parent = string(raw)
+	}
+	ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier{"traceparent": parent})
+	ctx, span := otel.Tracer("rewear").Start(ctx, delivery.RoutingKey, trace.WithSpanKind(trace.SpanKindConsumer))
+	defer span.End()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if _, err := s.Process(ctx, event); errors.Is(err, errInvalid) {
@@ -122,5 +135,6 @@ func (s *service) processDelivery(ctx context.Context, delivery amqp.Delivery) e
 		// Канал закроется, и брокер вернёт неподтверждённое сообщение в очередь.
 		return fmt.Errorf("persist notification: %w", err)
 	}
+	slog.InfoContext(ctx, "notification saved", "event_id", event.ID, "event_type", event.Type)
 	return delivery.Ack(false)
 }

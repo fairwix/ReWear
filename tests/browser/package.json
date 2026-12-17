@@ -1,0 +1,6 @@
+{
+  "name": "rewear-browser-tests",
+  "private": true,
+  "scripts": { "test": "node shop.cjs" },
+  "devDependencies": { "playwright": "1.66.0" }
+}

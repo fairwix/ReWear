@@ -13,3 +13,6 @@ TestResults/
 # Rider local settings
 .idea/
 *.sln.iml
+
+node_modules/
+.taste-skill/

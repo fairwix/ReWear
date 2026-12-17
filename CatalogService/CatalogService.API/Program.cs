@@ -12,9 +12,12 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using CatalogService.Infrastructure.Persistence.Seeds;
 using Microsoft.OpenApi;
+using ReWear;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.AddStore("catalog", builder.Configuration.GetConnectionString("CatalogDb"));
+builder.Services.AddSingleton<PageCache>();
 builder.Services.AddSwaggerGen(options =>
 {
     options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
@@ -66,9 +69,8 @@ builder.Services.AddScoped<GetProductsByIdsHandler>();
 builder.Services.AddScoped<ICatalogPageReader, EfCatalogPageReader>();
 builder.Services.AddScoped<GetCatalogPageHandler>();
 builder.Services.AddScoped<IReservationService, EfReservationService>();
-builder.Services.AddControllers();
+builder.Services.AddControllers(o => o.Filters.Add<ApiErrors>());
 builder.Services.AddAuthentication("Bearer")
-    .AddJwtBearer()
     .AddScheme<AuthenticationSchemeOptions, InternalServiceKeyAuthenticationHandler>(
         InternalServiceKeyAuthenticationHandler.CartScheme, "Cart", _ => { })
     .AddScheme<AuthenticationSchemeOptions, InternalServiceKeyAuthenticationHandler>(
@@ -96,8 +98,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-app.UseHttpsRedirection();
-app.UseAuthentication();
+await app.StartStore(migrate: false);
 app.UseAuthorization();
 app.MapControllers();
 app.Run();

@@ -3,6 +3,8 @@ using CatalogService.Application.Products.GetProductById;
 using CatalogService.Application.Products.GetProducts;
 using CatalogService.Domain.Catalog;
 using Microsoft.AspNetCore.Mvc;
+using CatalogService.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace CatalogService.API.Controllers;
 
@@ -55,6 +57,7 @@ public class ProductsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> GetProductsAsync(
         CancellationToken cancellationToken,
+        [FromServices] PageCache cache, [FromServices] CatalogDbContext db,
         [FromQuery] int page = 1,
         [FromQuery(Name = "page_size")] int pageSize = 20,
         [FromQuery] string? category = null,
@@ -121,7 +124,14 @@ public class ProductsController : ControllerBase
             PageId = pageId,
             PresetId = presetId
         };
-        var (result, hasPresetConflict) = await _getProductsHandler.HandleAsync(request, cancellationToken);
+        if (pageId.HasValue && !await db.CatalogPages.AnyAsync(p => p.Id == pageId, cancellationToken))
+            return NotFound();
+        bool common = page == 1 && pageSize == 20 && category == null && size == null &&
+            minPriceMinor == null && maxPriceMinor == null && productSort != ProductSort.PriceDescending &&
+            pageId == null && presetId == null;
+        var cached = common ? await cache.Read(db, cancellationToken) : null;
+        var (result, hasPresetConflict) = cached == null
+            ? await _getProductsHandler.HandleAsync(request, cancellationToken) : (cached, false);
         if (hasPresetConflict)
         {
             return Problem(
@@ -135,6 +145,7 @@ public class ProductsController : ControllerBase
             return NotFound();
         }
 
+        if (common && cached == null) await cache.Write(result);
         var response = new GetProductsResponse
         {
             Page = result.Page,
