@@ -17,29 +17,42 @@ import (
 // В канале только сигнал. Сами сообщения всегда читаются из БД по порядку.
 type hub struct {
 	mu      sync.Mutex
-	clients map[chan struct{}]string
+	clients map[string]map[chan struct{}]struct{}
 }
 
+const maxConnectionsPerUser = 8
+
 func (h *hub) subscribe(user string) (chan struct{}, func()) {
-	ch := make(chan struct{}, 1)
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.clients == nil {
-		h.clients = make(map[chan struct{}]string)
+		h.clients = make(map[string]map[chan struct{}]struct{})
 	}
-	h.clients[ch] = user
-	h.mu.Unlock()
-	return ch, func() { h.mu.Lock(); delete(h.clients, ch); h.mu.Unlock() }
+	if len(h.clients[user]) >= maxConnectionsPerUser {
+		return nil, nil
+	}
+	if h.clients[user] == nil {
+		h.clients[user] = make(map[chan struct{}]struct{})
+	}
+	ch := make(chan struct{}, 1)
+	h.clients[user][ch] = struct{}{}
+	return ch, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.clients[user], ch)
+		if len(h.clients[user]) == 0 {
+			delete(h.clients, user)
+		}
+	}
 }
 
 func (h *hub) notify(user string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for ch, owner := range h.clients {
-		if user == owner {
-			select {
-			case ch <- struct{}{}:
-			default:
-			}
+	for ch := range h.clients[user] {
+		select {
+		case ch <- struct{}{}:
+		default:
 		}
 	}
 }
@@ -88,11 +101,18 @@ func (s *service) connect(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
+	wake, unsubscribe := s.hub.subscribe(c.Subject)
+	if wake == nil {
+		api.Error(w, http.StatusTooManyRequests, "TOO_MANY_CONNECTIONS", "Слишком много подключений")
+		return
+	}
+	defer unsubscribe()
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.CloseNow()
+	conn.SetReadLimit(8 << 10)
 	active, _ := otel.Meter("rewear").Int64UpDownCounter("ws.connections")
 	active.Add(r.Context(), 1)
 	defer active.Add(context.Background(), -1)
@@ -112,8 +132,6 @@ func (s *service) connect(w http.ResponseWriter, r *http.Request) {
 	if send(ctx, conn, struct{}{}) != nil {
 		return
 	}
-	wake, unsubscribe := s.hub.subscribe(c.Subject)
-	defer unsubscribe()
 	calls := make(chan invocation, 16)
 	go readCalls(ctx, conn, calls)
 	ping := time.NewTicker(15 * time.Second)
@@ -126,7 +144,7 @@ func (s *service) connect(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-ping.C:
-			if send(ctx, conn, map[string]int{"type": 6}) != nil {
+			if !resumed || send(ctx, conn, map[string]int{"type": 6}) != nil {
 				return
 			}
 		case call, ok := <-calls:
@@ -142,6 +160,9 @@ func (s *service) connect(w http.ResponseWriter, r *http.Request) {
 			n := call.Args[0]
 			switch call.Target {
 			case "Resume":
+				if resumed {
+					return
+				}
 				sent, acked, resumed = n, n, true
 				select {
 				case wake <- struct{}{}:

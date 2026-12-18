@@ -1,7 +1,8 @@
 FROM grafana/mimir:2.17.3 AS mimir
 FROM grafana/otel-lgtm@sha256:6e5adca86c16a083ab3b0b64a2b023e0edf2ab4aafd2135482fabc2e0e443de2
 COPY --from=mimir /bin/mimir /usr/local/bin/mimir
-COPY mimir.yaml rewear.json ./
+COPY mimir.yaml ./
+COPY rewear.json load.json ./dashboards/
 COPY --chmod=755 run-mimir.sh ./run-prometheus.sh
 COPY dashboards.yaml ./grafana/conf/provisioning/dashboards/rewear.yaml
 RUN sed -i 's|9090/api/v1/status/runtimeinfo|9090/ready|' run-all.sh && \

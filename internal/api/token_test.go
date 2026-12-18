@@ -46,3 +46,42 @@ func TestAuthenticate(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenTransport(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Claims{Role: "customer", RegisteredClaims: jwt.RegisteredClaims{
+		Subject: uuid.NewString(), Issuer: Issuer, Audience: jwt.ClaimStrings{Audience}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(Lifetime)),
+	}}
+	raw, err := jwt.NewWithClaims(jwt.SigningMethodRS256, c).SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := "/hubs/notifications?access_token=" + raw
+	for _, tc := range []struct {
+		name, path string
+		headers    []string
+		want       int
+	}{
+		{"websocket", ws, nil, 200},
+		{"http query", "/api/auth/me?access_token=" + raw, nil, 401},
+		{"ambiguous query", ws + "&access_token=" + raw, nil, 401},
+		{"ambiguous authorization", "/api/auth/me", []string{"Bearer " + raw, "Bearer " + raw}, 401},
+		{"invalid authorization with query", ws, []string{"Basic token"}, 401},
+		{"case insensitive scheme", "/api/auth/me", []string{"bearer " + raw}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", tc.path, nil)
+			for _, value := range tc.headers {
+				r.Header.Add("Authorization", value)
+			}
+			w := httptest.NewRecorder()
+			got := Authenticate(w, r, &key.PublicKey)
+			if w.Code != tc.want || (got != nil) != (tc.want == 200) {
+				t.Fatalf("status %d, want %d", w.Code, tc.want)
+			}
+		})
+	}
+}

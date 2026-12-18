@@ -3,4 +3,4 @@ providers:
   - name: ReWear
     type: file
     options:
-      path: /otel-lgtm/rewear.json
+      path: /otel-lgtm/dashboards

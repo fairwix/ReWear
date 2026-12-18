@@ -2,8 +2,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
-mkdir -p .local-go
-cd .local-go
+mkdir -p "${REWEAR_STATE_DIR:-.local-go}"
+cd "${REWEAR_STATE_DIR:-.local-go}"
 if [ ! -f private.pem ]; then
   openssl genrsa -out private.pem 2048
 fi

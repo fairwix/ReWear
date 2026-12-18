@@ -26,7 +26,20 @@ fs.mkdirSync(output, { recursive: true });
       });
       ws.on('socketerror', (e) => console.log('ws error'));
     });
+    const noArrows = async () => {
+      assert.doesNotMatch(
+        await p.locator('body').innerText(),
+        /[\u2190-\u21ff\u2794-\u27bf\u2039\u203a\u25bc\u25b2]/u,
+      );
+      for (const select of await p.locator('select:visible').all()) {
+        assert.equal(await select.evaluate((el) => getComputedStyle(el).appearance), 'none');
+      }
+    };
     const snap = async (name) => {
+      await noArrows();
+      await p.evaluate(async () => {
+        await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {})));
+      });
       await p.evaluate(async () => {
         await document.fonts.ready;
         const cover = document.querySelector('.cover');
@@ -49,9 +62,64 @@ fs.mkdirSync(output, { recursive: true });
     }
     await p.setViewportSize({ width: 1280, height: 800 });
     await p.locator('.visit').click();
-    await p.locator('.card').first().waitFor();
+    const ready = () => p.waitForSelector('#shop[aria-busy=false]');
+    await ready();
     await snap('shop');
-    await p.getByText('Куртки', { exact: true }).click();
+
+    // Filter controls, ordering, the reader's place and returning from a product.
+    await p.selectOption('#sorting', 'price_desc');
+    await ready();
+    await p.locator('#filters').click();
+    await p.locator('.options').getByText('Куртки', { exact: true }).click();
+    await p.locator('.options').getByText('M', { exact: true }).click();
+    await p.locator('[name=from]').fill('5000');
+    await p.locator('[name=to]').fill('2000');
+    await p.locator('dialog .action').click();
+    await p.locator('dialog [role=alert]').waitFor();
+    await p.locator('[name=from]').fill('');
+    await p.locator('[name=to]').fill('');
+    await p.locator('dialog .action').click();
+    await ready();
+    assert.equal(await p.locator('#applied button').count(), 2);
+    assert.equal(await p.locator('#sorting').inputValue(), 'price_desc');
+    await p.locator('#applied button').first().click();
+    await ready();
+    assert.equal(await p.locator('#applied button').count(), 1);
+    await p.setViewportSize({ width: 390, height: 844 });
+    const card = p.locator('.card a').nth(3);
+    await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const offset = await p.evaluate(() => scrollY);
+    await card.click();
+    await p.locator('.poster .back').click();
+    await ready();
+    assert(Math.abs((await p.evaluate(() => scrollY)) - offset) < 2);
+    assert.equal(await p.locator('#sorting').inputValue(), 'price_desc');
+    await p.goBack();
+    await p.locator('.copy').waitFor();
+    await p.goForward();
+    await ready();
+    assert(Math.abs((await p.evaluate(() => scrollY)) - offset) < 2);
+    await p.locator('#tabs button').first().click();
+    await ready();
+    await p.locator('.card a').first().click();
+    await p.locator('.copy').waitFor();
+    await p.setViewportSize({ width: 320, height: 640 });
+    await p.locator('header a').first().click();
+    await ready();
+    assert(
+      Math.abs(
+        await p.evaluate(
+          () =>
+            document.querySelector('#shop').getBoundingClientRect().top -
+            document.querySelector('header').offsetHeight,
+        ),
+      ) < 2,
+    );
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await p.selectOption('#sorting', 'price_asc');
+    await ready();
+    console.log('filters, validation, history and responsive navigation passed');
+    await p.locator('#tabs').getByText('Куртки', { exact: true }).click();
     await p.waitForFunction(
       () =>
         document.querySelector('#tabs [aria-pressed=true]')?.innerText === 'Куртки' &&
@@ -61,6 +129,9 @@ fs.mkdirSync(output, { recursive: true });
     await p.waitForSelector('.copy');
     await snap('product');
     await p.locator('.copy button.action').click();
+    await noArrows();
+    await p.locator('.reveal').click();
+    assert.equal(await p.locator('[name=password]').getAttribute('type'), 'text');
     await p.getByText('Создать аккаунт').click();
     const email = 'web' + Date.now() + '@example.test';
     await p.locator('[name=email]').fill(email);
@@ -69,8 +140,16 @@ fs.mkdirSync(output, { recursive: true });
     await p.waitForSelector('.copy a.action');
     await p.locator('.copy a.action').click();
     await p.waitForSelector('.basket .row');
+    const cookie = async () => (await p.context().cookies()).find((c) => c.name === 'rewear_refresh');
+    const loginCookie = await cookie();
+    assert(loginCookie?.httpOnly && loginCookie.sameSite === 'Strict');
+    await p.reload();
+    await p.waitForSelector('.basket .row');
+    const restoredCookie = await cookie();
+    assert(restoredCookie && restoredCookie.value !== loginCookie.value);
     await snap('bag');
     await p.locator('.receipt .action').click();
+    await noArrows();
     await p.locator('[name=recipient]').fill('Тест');
     await p.locator('[name=address]').fill('Тестовый адрес');
     await p.locator('[name=payment_result]').selectOption('DECLINED');
@@ -90,6 +169,7 @@ fs.mkdirSync(output, { recursive: true });
     await p.locator('header a[href="profile.html"]').click();
     await p.getByText('Выйти').click();
     await p.waitForSelector('.cover');
+    assert.equal(await cookie(), undefined);
     await p.locator('header a[href="profile.html"]').click();
     await p.locator('[name=email]').fill('admin@rewear.test');
     const password = fs

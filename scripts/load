@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Run k6 exclusively against the isolated ReWear load project."""
+import argparse
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.cookies import SimpleCookie
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = ROOT / ".local-go/load"
+STACK = ["./scripts/stack", "-p", "rewear-load", "-f", "compose.load.yaml"]
+API = "http://127.0.0.1:28090/api/"
+PROFILES = ("shop", "auth", "refresh", "checkout", "race", "ws")
+SIZES = (10, 50, 100, 500, 1000)
+
+
+def api(path, body=None, token=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = None if body is None else json.dumps(body).encode()
+    with urlopen(Request(API + path, data=data, headers=headers), timeout=20) as response:
+        result = json.load(response)
+        if path == "auth/login":
+            cookies = SimpleCookie(response.headers["Set-Cookie"])
+            result["refresh"] = cookies["rewear_refresh"].value
+        return result
+
+
+def prepare(profile, count, run):
+    # Hashing credentials and seeding one-off items is outside the measurement.
+    # Register first so earlier JWTs do not age while waiting for other accounts.
+    users = [{"email": f"{run}-{i}@example.test", "password": secrets.token_hex(18)}
+             for i in range(count)]
+    catalog = api("products")["items"]
+    products = [p for p in catalog if p["status"] == "AVAILABLE"]
+    if not products:
+        raise RuntimeError("No available products on the load stack")
+
+    def product(_):
+        return api("admin/products", {
+            "title": f"k6 {run}", "category": "Нагрузка", "size": "M",
+            "brand": "ReWear", "condition": "Хорошее", "description": "Для проверки заказа",
+            "price_minor": 990000,
+        }, admin)["product_id"]
+
+    def register(user):
+        api("auth/register", user)
+
+    def customer(i):
+        if profile == "auth":
+            return users[i]
+        login = api("auth/login", users[i])
+        if profile == "refresh":
+            return {"refresh": login["refresh"], "id": login["user"]["id"]}
+        token = login["access_token"]
+        if profile in ("checkout", "race"):
+            item = ids[0] if profile == "race" else ids[i]
+            api("cart/items", {"product_id": item}, token)
+            return {"token": token, "product": item, "price": 990000}
+        return {"token": token, "product": products[i % len(products)]["id"]}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(register, users))
+        if profile in ("checkout", "race"):
+            env = dict(row.split("=", 1) for row in (STATE / "services.env").read_text().splitlines())
+            admin = api("auth/login", {"email": "admin@rewear.test",
+                                       "password": env["ADMIN_PASSWORD"]})["access_token"]
+            ids = list(pool.map(product, range(1 if profile == "race" else count)))
+        started = time.monotonic()
+        clients = list(pool.map(customer, range(count)))
+    if time.monotonic() - started > 200:
+        raise RuntimeError("Fixture preparation took too long for the JWT lifetime. Reduce VUs.")
+    return clients
+
+
+def run_profile(profile, count, seconds, sampler):
+    run = f"{time.strftime('%Y%m%d-%H%M%S')}-{profile}-{count}-{uuid4().hex[:6]}"
+    print(f"\n{run} | preparing {count} accounts", flush=True)
+    clients = prepare(profile, count, run)
+    out = STATE / "results" / run
+    out.mkdir(parents=True)
+    print(f"Grafana: http://127.0.0.1:13302/d/rewear-load?var-testid={run}", flush=True)
+    print(f"Results: {out}", flush=True)
+    with tempfile.TemporaryDirectory(dir=STATE) as folder:
+        # Only the individual synthetic customers are shared with k6.
+        (Path(folder) / "clients.json").write_text(json.dumps(clients))
+        stop = threading.Event()
+        monitor = threading.Thread(target=sampler, args=(run, out, stop), daemon=True)
+        monitor.start()
+        try:
+            proc = subprocess.run(STACK + [
+                "run", "--rm", "--no-deps", "-T",
+                "-v", folder + ":/fixtures:ro", "-v", str(out) + ":/results",
+                "k6", "run", "--quiet", "--out", "experimental-prometheus-rw",
+                "--tag", "testid=" + run, "--summary-export", "/results/summary.json",
+                "-e", "PROFILE=" + profile, "-e", "VUS=" + str(count),
+                "-e", "SECONDS_TO_RUN=" + str(seconds), "-e", "RUN_ID=" + run, "/scripts/store.js",
+            ])
+        finally:
+            stop.set()
+            monitor.join(timeout=15)
+    return proc.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", choices=(*PROFILES, "all", "down"))
+    parser.add_argument("vus", nargs="?", choices=[*(str(n) for n in SIZES), "matrix"], default="100")
+    parser.add_argument("--seconds", type=int, default=60, help="10 to 600 seconds per profile (except race)")
+    args = parser.parse_args()
+    if not 10 <= args.seconds <= 600:
+        parser.error("--seconds must be between 10 and 600")
+    os.chdir(ROOT)
+    os.umask(0o077)
+    os.environ.update(REWEAR_STATE_DIR=str(STATE), SHOP_PORT="28090", GRAFANA_PORT="13302")
+    if args.profile == "down":
+        return subprocess.call(STACK + ["down"])
+    sys.path.insert(0, str(ROOT / "tests/load"))
+    from resources import sample
+    subprocess.run(STACK + ["up", "-d", "--build", "--wait"], check=True)
+    subprocess.run(STACK + ["--profile", "load", "pull", "--policy", "missing", "k6"], check=True)
+    failed = []
+    for size in SIZES if args.vus == "matrix" else [int(args.vus)]:
+        for mode in PROFILES if args.profile == "all" else [args.profile]:
+            result = run_profile(mode, size, args.seconds, sample)
+            if result:
+                failed.append(f"{mode}/{size} ({result})")
+                # 99 is a failed k6 threshold. A broken runner should stop the matrix.
+                if result != 99:
+                    return result
+    if failed:
+        print("Thresholds failed: " + ", ".join(failed), file=sys.stderr)
+        return 99
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

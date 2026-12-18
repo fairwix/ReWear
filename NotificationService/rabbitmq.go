@@ -1,13 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/fairwix/ReWear/internal/api"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -113,7 +114,8 @@ func declareNotificationQueues(channel *amqp.Channel) error {
 func (s *service) processDelivery(ctx context.Context, delivery amqp.Delivery) error {
 	var event Event
 	expectedType, bound := notificationBindings[delivery.RoutingKey]
-	if !bound || json.Unmarshal(delivery.Body, &event) != nil || event.Type != expectedType {
+	if !bound || len(delivery.Body) > api.MaxJSONBytes ||
+		!api.DecodeOne(bytes.NewReader(delivery.Body), &event) || event.Type != expectedType {
 		return delivery.Reject(false)
 	}
 

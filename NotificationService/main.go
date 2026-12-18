@@ -38,8 +38,8 @@ func main() {
 		log.Fatal("invalid RSA public key")
 	}
 	s := &service{db: api.Database(schema), key: key, cartKey: api.Env("CART_SERVICE_KEY"), orderKey: api.Env("ORDER_SERVICE_KEY")}
-	if s.cartKey == s.orderKey {
-		log.Fatal("service keys must be different")
+	if len(s.cartKey) < 32 || len(s.orderKey) < 32 || s.cartKey == s.orderKey {
+		log.Fatal("service keys must be distinct and at least 32 bytes each")
 	}
 	if url := os.Getenv("RABBITMQ_URL"); url != "" {
 		go s.consumeEvents(context.Background(), url)

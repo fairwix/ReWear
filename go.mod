@@ -1,6 +1,8 @@
 module github.com/fairwix/ReWear
 
-go 1.26.0
+go 1.26.12
+
+toolchain go1.27.5
 
 require (
 	github.com/coder/websocket v1.8.16

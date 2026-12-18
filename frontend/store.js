@@ -24,7 +24,7 @@ async function cart(rev) {
        )
        .join('') || '<h2>Пока <i>пусто!</i></h2><p>Примерим что-нибудь с обложки?</p>'
    }
-   <a class="under" href="index.html#shop">← Вернуться в каталог</a></div>
+   <a class="under" data-return href="${catalogURL()}">Вернуться в каталог</a></div>
    <aside class="cash"><div class="receipt"><div class="brand">ReWear</div>
    <div class="line"><b>КАССА № 01</b><span>ВЕЩЕЙ · ${items.length} / 10</span></div>
    ${items.map((i) => `<div class="line"><span>${safe(i.title)}</span><strong>${money(i.price_minor)}</strong></div>`).join('')}
@@ -53,7 +53,8 @@ function checkout() {
     `<form>
     <label>Получатель<input required maxlength="160" name="recipient" autocomplete="name"></label>
     <label>Адрес<input required maxlength="500" name="address" autocomplete="street-address"></label>
-    <label>Тестовая оплата<select name="payment_result"><option value="SUCCESS">Успешная оплата</option><option value="DECLINED">Отказ банка</option></select></label>
+    <label class="payment">Тестовая оплата${icon('filters')}<select name="payment_result"><option value="SUCCESS">Успешная оплата</option><option value="DECLINED">Отказ банка</option></select></label>
+    <p class="hint">Деньги не спишутся при любом результате.</p>
     <button class="action">Подтвердить за ${money(initial.total_minor)}</button></form>`,
   );
   let key, previous;
@@ -96,7 +97,7 @@ async function profile(rev) {
     const order = await request('orders/' + params.get('id'));
     if (generation !== rev) return;
     currentOrder = order;
-    panel = orderInfo(order) + '<a href="cart.html" class="under">Перейти в корзину →</a>';
+    panel = orderInfo(order) + '<a href="cart.html" class="under">Перейти в корзину</a>';
   } else if (history) {
     const n = Math.max(1, Number(params.get('page')) || 1);
     const list = await request('notifications?page=' + n);
@@ -119,7 +120,7 @@ async function profile(rev) {
           (
             o,
           ) => `<a class="event" href="order.html?id=${o.order_id}"><b>№ ${o.order_id.slice(0, 8)} · ${statusText[o.status]}</b>
-     <time>${date(o.created_at)}</time><strong>${money(o.total_minor)} →</strong></a>`,
+     <time>${date(o.created_at)}</time><strong>${money(o.total_minor)}</strong></a>`,
         )
         .join('') || '<h2>Заказов пока нет</h2><a class="action" href="index.html#shop">В каталог</a>';
   }
@@ -127,11 +128,11 @@ async function profile(rev) {
   content.innerHTML = `<section class="account">
     <aside data-enter><h1><i>Мой</i> Профиль</h1>
     <div class="pass"><div class="line"><span class="brand">ReWear</span> CLUB MEMBER</div>
-    <div class="identity"><div class="portrait face2"></div><div><small>${session.user.role === 'admin' ? 'АДМИНИСТРАТОР' : 'ПОКУПАТЕЛЬ'}</small><h2>${safe(session.email)}</h2></div></div>
+    <div class="identity"><div class="portrait face2"></div><div><small>${session.user.role === 'admin' ? 'АДМИНИСТРАТОР' : 'ПОКУПАТЕЛЬ'}</small><h2>${safe(session.email).replace('@', '<wbr>@')}</h2></div></div>
     <div class="line">${barcode(-1)}<button onclick="logout()">Выйти</button></div></div>
     <div class="autograph">Love, ReWear ${icon('heart')}</div>
     ${session.user.role === 'admin' ? '<button class="action" onclick="editProduct()">Добавить вещь</button>' : ''}
-    <a href="index.html#shop" class="under">В каталог</a></aside>
+    <a data-return href="${catalogURL()}" class="under">В каталог</a></aside>
     <div class="locker"><nav><a href="profile.html#orders" aria-current="${!history}">Заказы</a><a href="profile.html#notifications" aria-current="${history}">Уведомления</a></nav>${panel}</div></section>`;
 }
 async function reconcile() {
@@ -156,10 +157,36 @@ async function onEvent(event) {
   )
     return render(false);
 }
-function navigate(path) {
+// Persist only the listing address and offset, never account or order data.
+history.scrollRestoration = 'manual';
+function catalogURL() {
+  const address = new URL(history.state?.catalog?.url || 'index.html#shop', location.href);
+  return safe(address.pathname + address.search + '#shop');
+}
+// The cover height changes with the viewport. Measure from the catalog,
+// so rotating a phone does not strand a returning reader halfway through the cover.
+function position() {
+  const shop = $('#shop');
+  if (shop) {
+    const offset = $('header').offsetHeight - shop.getBoundingClientRect().top;
+    if (offset >= -1) return { offset: Math.max(0, offset) };
+  }
+  return { y: scrollY };
+}
+function navigate(path, restoreCatalog = false) {
   const url = new URL(path, location.href);
   if (url.origin !== location.origin) return;
-  history.pushState({}, '', url);
+  const previous = history.state || {};
+  const view = position();
+  history.replaceState({ ...previous, view }, '', location.href);
+  const catalog =
+    page === 'index'
+      ? { url: location.pathname + location.search, view: { offset: view.offset || 0 } }
+      : previous.catalog;
+  const state = {};
+  if (restoreCatalog) state.view = catalog?.view;
+  else if (!['/', '/index.html'].includes(url.pathname)) state.catalog = catalog;
+  history.pushState(state, '', url);
   render();
 }
 async function render(scroll = true) {
@@ -180,8 +207,12 @@ async function render(scroll = true) {
   try {
     await { index: home, product, cart, profile, order: profile }[page](rev);
     if (generation !== rev || !scroll) return;
-    if (location.hash === '#shop') $('#shop')?.scrollIntoView();
-    else if (
+    const view = history.state?.view;
+    if (Number.isFinite(view?.y)) window.scrollTo(0, view.y);
+    else if (page === 'index' && (location.hash === '#shop' || view?.offset != null)) {
+      $('#shop').scrollIntoView();
+      if (view?.offset) window.scrollBy(0, view.offset);
+    } else if (
       (page === 'order' || location.hash === '#notifications') &&
       window.matchMedia('(max-width:760px)').matches
     )
@@ -208,13 +239,20 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   modal.close();
   $('#notice').hidden = true;
-  navigate(a.href);
+  if (!session && ['/profile.html', '/cart.html'].includes(a.pathname)) {
+    login(false, () => navigate(a.href));
+    return;
+  }
+  navigate(a.href, a.hasAttribute('data-return'));
 });
 window.addEventListener('popstate', () => {
   modal.close();
   render();
 });
 window.addEventListener('pageshow', (e) => {
-  if (e.persisted) reconcile().catch(report);
+  if (e.persisted) {
+    renewIfNeeded();
+    reconcile().catch(report);
+  }
 });
-render();
+startStore();
