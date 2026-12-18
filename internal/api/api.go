@@ -79,6 +79,11 @@ func Server(db *pgxpool.Pool, mux *http.ServeMux) http.Handler {
 	})
 	duration, _ := otel.Meter("rewear").Float64Histogram("http.server.request.duration", metric.WithUnit("s"))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/hubs/notifications" {
+			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
 		id := r.Header.Get("X-Request-Id")
 		if uuid.Validate(id) != nil {
 			id = uuid.NewString()
@@ -107,7 +112,14 @@ func Run(addr string, h http.Handler) {
 	if v := os.Getenv("ADDR"); v != "" {
 		addr = v
 	}
-	s := http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	s := http.Server{
+		Addr: addr, Handler: h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      20 * time.Second,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    32 << 10,
+	}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	}
@@ -115,10 +127,18 @@ func Run(addr string, h http.Handler) {
 	log.Fatal(s.ListenAndServe())
 }
 
-func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+const MaxJSONBytes = 64 << 10
+
+// DecodeOne validates the same single-document contract on HTTP and AMQP.
+// The caller bounds the reader before decoding.
+func DecodeOne(r io.Reader, v any) bool {
+	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
-	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
+}
+
+func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !DecodeOne(http.MaxBytesReader(w, r.Body, MaxJSONBytes), v) {
 		Error(w, 422, "INVALID_BODY", "Проверьте поля запроса")
 		return false
 	}

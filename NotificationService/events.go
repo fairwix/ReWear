@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -66,48 +67,76 @@ func (e Event) publisher() string {
 
 var errInvalid = errors.New("invalid event")
 
-func (e Event) valid() bool {
+// Persist only the fields of the particular v1 event. The history API and the
+// hub both return this JSON to the customer, never the original broker bytes.
+func (e Event) customerPayload() (json.RawMessage, error) {
 	if e.Version != 1 || e.OccurredAt.IsZero() || e.User == uuid.Nil || e.Aggregate == uuid.Nil || e.ID == uuid.Nil {
-		return false
+		return nil, errInvalid
 	}
-	var p struct {
-		Product  uuid.UUID   `json:"product_id"`
-		Products []uuid.UUID `json:"product_ids"`
-		Order    uuid.UUID   `json:"order_id"`
-		Source   uuid.UUID   `json:"source_event_id"`
-		Status   string      `json:"status"`
-		Version  int64       `json:"version"`
-		Total    *int64      `json:"total_minor"`
-		Currency string      `json:"currency"`
-		Reason   string      `json:"reason"`
-	}
-	if json.Unmarshal(e.Payload, &p) != nil {
-		return false
-	}
+	decode := func(v any) bool { return api.DecodeOne(bytes.NewReader(e.Payload), v) }
 	switch e.Type {
 	case "CartItemAdded":
-		return p.Product != uuid.Nil
-	case "CartItemAvailabilityChanged":
-		return p.Product != uuid.Nil && p.Source != uuid.Nil && p.Version > 0 && (p.Status == "AVAILABLE" || p.Status == "RESERVED" || p.Status == "SOLD")
-	case "OrderReserved":
-		for _, id := range p.Products {
-			if id == uuid.Nil {
-				return false
-			}
+		var p struct {
+			Product uuid.UUID `json:"product_id"`
 		}
-		return p.Order == e.Aggregate && len(p.Products) > 0 && p.Total != nil && *p.Total >= 0
+		if decode(&p) && p.Product != uuid.Nil {
+			return json.Marshal(p)
+		}
+	case "CartItemAvailabilityChanged":
+		var p struct {
+			Product uuid.UUID `json:"product_id"`
+			Source  uuid.UUID `json:"source_event_id"`
+			Status  string    `json:"status"`
+			Version int64     `json:"version"`
+		}
+		if decode(&p) && p.Product != uuid.Nil && p.Source != uuid.Nil && p.Version > 0 &&
+			(p.Status == "AVAILABLE" || p.Status == "RESERVED" || p.Status == "SOLD") {
+			return json.Marshal(p)
+		}
+	case "OrderReserved":
+		var p struct {
+			Order    uuid.UUID   `json:"order_id"`
+			Products []uuid.UUID `json:"product_ids"`
+			Total    *int64      `json:"total_minor"`
+		}
+		if !decode(&p) || p.Order != e.Aggregate || len(p.Products) == 0 || len(p.Products) > 10 || p.Total == nil || *p.Total < 0 {
+			return nil, errInvalid
+		}
+		seen := make(map[uuid.UUID]bool)
+		for _, id := range p.Products {
+			if id == uuid.Nil || seen[id] {
+				return nil, errInvalid
+			}
+			seen[id] = true
+		}
+		return json.Marshal(p)
 	case "OrderConfirmed":
-		return p.Order == e.Aggregate && p.Total != nil && *p.Total >= 0 && p.Currency == "RUB"
+		var p struct {
+			Order    uuid.UUID `json:"order_id"`
+			Total    *int64    `json:"total_minor"`
+			Currency string    `json:"currency"`
+		}
+		if decode(&p) && p.Order == e.Aggregate && p.Total != nil && *p.Total >= 0 && p.Currency == "RUB" {
+			return json.Marshal(p)
+		}
 	case "OrderCancelled":
-		return p.Order == e.Aggregate && p.Reason != ""
+		var p struct {
+			Order  uuid.UUID `json:"order_id"`
+			Reason string    `json:"reason"`
+		}
+		if decode(&p) && p.Order == e.Aggregate &&
+			(p.Reason == "PRODUCT_UNAVAILABLE" || p.Reason == "PRICE_CHANGED" || p.Reason == "PAYMENT_DECLINED") {
+			return json.Marshal(p)
+		}
 	}
-	return false
+	return nil, errInvalid
 }
 
 // Process вызывается для одной доставки. Дубль откатывает и выдачу номера.
 func (s *service) Process(ctx context.Context, e Event) (bool, error) {
-	if !e.valid() {
-		return false, errInvalid
+	payload, err := e.customerPayload()
+	if err != nil {
+		return false, err
 	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -122,7 +151,7 @@ func (s *service) Process(ctx context.Context, e Event) (bool, error) {
 		return false, err
 	}
 	result, err := tx.Exec(ctx, `INSERT INTO notifications(user_id,event_id,sequence,type,payload)
- VALUES($1,$2,$3,$4,$5) ON CONFLICT(event_id) DO NOTHING`, e.User, e.ID, seq, e.Type, e.Payload)
+ VALUES($1,$2,$3,$4,$5) ON CONFLICT(event_id) DO NOTHING`, e.User, e.ID, seq, e.Type, payload)
 	if err != nil {
 		return false, err
 	}

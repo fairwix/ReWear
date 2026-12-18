@@ -40,16 +40,36 @@ let bag = { items: [], total_minor: 0 };
 let generation = 0;
 const products = new Map();
 
+// Close on a backdrop tap. A drag that starts inside an input keeps the form open.
+let backdropPress = false;
+function outsideDialog(event) {
+  const box = modal.getBoundingClientRect();
+  return (
+    event.clientX < box.left ||
+    event.clientX > box.right ||
+    event.clientY < box.top ||
+    event.clientY > box.bottom
+  );
+}
+modal.addEventListener('pointerdown', (e) => {
+  backdropPress = outsideDialog(e);
+});
+modal.addEventListener('click', (e) => {
+  if (backdropPress && e.target === modal && outsideDialog(e)) modal.close();
+  backdropPress = false;
+});
 function show(title, html) {
   modal.className = '';
-  modal.innerHTML = `<div class="line"><h2 id="modalTitle">${safe(title)}</h2><button aria-label="Закрыть" onclick="modal.close()">×</button></div>${html}<p role="alert"></p>`;
+  modal.innerHTML = `<div class="folio"><span class="brand">ReWear</span> <span>№ 01 ★ Декабрь</span></div>
+  <div class="line dialog-head"><h2 id="modalTitle">${safe(title)}</h2><button aria-label="Закрыть" onclick="modal.close()">×</button></div>${html}<p role="alert"></p>`;
   if (!modal.open) modal.showModal();
-  modal.querySelector('input')?.focus();
+  modal.scrollTop = 0;
+  if (matchMedia('(pointer:fine)').matches) modal.querySelector('input')?.focus({ preventScroll: true });
 }
 function toast(text, href) {
   clearTimeout(toastTimer);
   const el = $('#notice');
-  el.innerHTML = href ? `<a href="${safe(href)}">${safe(text)} ↗</a>` : safe(text);
+  el.innerHTML = href ? `<a href="${safe(href)}">${safe(text)}</a>` : safe(text);
   el.hidden = false;
   toastTimer = setTimeout(() => {
     el.hidden = true;
@@ -59,9 +79,11 @@ function report(error) {
   if (error.name === 'AbortError') return;
   const text =
     error instanceof TypeError ? 'Не удалось связаться с магазином. Попробуйте ещё раз.' : error.message;
-  if (modal.open && modal.querySelector('[role=alert]'))
-    modal.querySelector('[role=alert]').textContent = text;
-  else toast(text);
+  const alert = modal.querySelector('[role=alert]');
+  if (modal.open && alert) {
+    alert.textContent = text;
+    alert.scrollIntoView({ block: 'nearest' });
+  } else toast(text);
 }
 async function request(path, method = 'GET', body, headers = {}) {
   const current = session;
@@ -95,16 +117,22 @@ async function submit(form, action) {
   }
 }
 function login(register = false, after = render) {
+  const email = modal.open ? modal.querySelector('[name=email]')?.value : '';
   show(
     register ? 'Регистрация' : 'Вход',
     `<form>
-    <label>Почта<input required name="email" type="email" autocomplete="email"></label>
-    <label>Пароль<input required name="password" type="password" minlength="8" maxlength="72" autocomplete="${register ? 'new' : 'current'}-password"></label>
-    ${register ? '<p>От 8 до 72 байт. Буквы кириллицы занимают по два байта.</p>' : ''}
+    <label>Почта<input required name="email" type="email" placeholder="name@example.com" value="${safe(email)}" autocomplete="email"></label>
+    <div class="password"><label>Пароль<input required name="password" type="password" minlength="8" maxlength="72" autocomplete="${register ? 'new' : 'current'}-password"></label><button type="button" class="reveal" aria-label="Показать пароль" aria-pressed="false">${icon('eye')}</button></div>
+    ${register ? '<p class="hint">От 8 до 72 байт. Буквы кириллицы занимают по два байта.</p>' : ''}
     <button class="action">${register ? 'Зарегистрироваться' : 'Войти'}</button>
     <button type="button" class="under">${register ? 'Уже есть аккаунт' : 'Создать аккаунт'}</button>
   </form>`,
   );
+  modal.querySelector('.reveal').onclick = (e) => {
+    const input = modal.querySelector('[name=password]');
+    input.type = input.type === 'password' ? 'text' : 'password';
+    e.currentTarget.setAttribute('aria-pressed', input.type === 'text');
+  };
   modal.querySelector('.under').onclick = () => login(!register, after);
   modal.querySelector('form').onsubmit = (e) => {
     e.preventDefault();

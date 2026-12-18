@@ -46,6 +46,9 @@ func request(t *testing.T, url string, body object, key string, status int) obje
 	if err = json.NewDecoder(res.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
+	if res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("private response missing no-store")
+	}
 	if res.StatusCode != status {
 		t.Fatalf("%s: got %d, want %d", url, res.StatusCode, status)
 	}
@@ -129,8 +132,22 @@ func TestServices(t *testing.T) {
 	request(t, events, event, "", 401)
 	request(t, events, event, order, 403)
 	request(t, events, object{"event_type": "CartItemAdded"}, cart, 422)
+	extra := maps.Clone(event)
+	extra["payload"] = object{"product_id": uuid.New(), "address": "not part of the v1 contract"}
+	request(t, events, extra, cart, 422)
+	request(t, auth+"register", object{"email": "bob@example.org", "password": strings.Repeat("x", 70000)}, "", 422)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	// Browsers must not be allowed to open a hub from a different origin.
+	crossOrigin, res, err := websocket.Dial(ctx, "ws://"+addr+"/hubs/notifications", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "Origin": {"https://other.invalid"}},
+	})
+	if crossOrigin != nil {
+		crossOrigin.CloseNow()
+	}
+	if err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatal("wrong cross-origin policy")
+	}
 	conn := connect(t, ctx, addr, token, 0)
 	request(t, events, event, cart, 201)
 	receive(t, ctx, conn, 1)
