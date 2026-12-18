@@ -60,6 +60,10 @@ python3 tests/recovery.py
 | История уведомлений | 50 | 12,8 |
 | Чтение полной корзины | 50 | 21,2 |
 
+## Нагрузочные сценарии k6
+
+[Инструкция и критерии](load.md) охватывают уровни от 10 до 1000 виртуальных пользователей. Таблица выше относится только к `tests/latency.py`. Команда `./scripts/load` сохраняет результаты k6 по отдельным прогонам в `.local-go/load/results/`.
+
 ## Minikube
 
 Установите Docker, Minikube, kubectl и Python 3. Для экономии памяти можно остановить Compose. Скрипт использует выделенный профиль rewear, KUBECONFIG и MINIKUBE_HOME в `.local-go`. Протестированы Minikube 1.39.0 и Kubernetes 1.35.0.

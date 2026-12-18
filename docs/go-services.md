@@ -85,11 +85,21 @@ docker compose --env-file .local-go/services.env -f compose.go.yaml run --rm -e 
 
 При локальном запуске используйте `go run ./AuthService create-admin` с DATABASE_URL и теми же переменными. Существующая учётная запись не меняет роль.
 
-Для Catalog и других API используйте `.local-go/public.pem`, алгоритм RS256, issuer `rewear-auth`, audience `rewear-api`, sub с UUID пользователя и role со значением customer или admin. В ASP.NET Core при отключённом MapInboundClaims задайте RoleClaimType равным `role`. Приватный ключ нужен только Auth. Выход на клиенте удаляет токен и закрывает соединение. Выданный JWT действует до exp, максимум 15 минут.
+Для Catalog и других API используйте `.local-go/public.pem`, алгоритм RS256, issuer `rewear-auth`, audience `rewear-api`, sub с UUID пользователя и role со значением customer или admin. В ASP.NET Core при отключённом MapInboundClaims задайте RoleClaimType равным `role`. Приватный ключ нужен только Auth. Выданный JWT действует до exp, максимум 15 минут.
+
+## Продление сессии
+
+При успешном входе Auth отправляет JWT в JSON и отдельный refresh-токен в cookie `rewear_refresh`. Cookie ограничена текущим хостом и путём `/api/auth/`. Установлены `HttpOnly` и `SameSite=Strict`. За пределами локального HTTP на localhost и loopback установлен `Secure`. Для развёртывания используйте HTTPS, WSS и один источник для магазина и API. Шлюз должен сохранять исходный Host. Обработчики POST проверяют источник через `http.CrossOriginProtection`.
+
+Клиент вызывает `POST /api/auth/refresh` без тела и без JWT. Браузер передаёт cookie. При успехе ответ содержит новый JWT, его срок в секундах и профиль пользователя. Обновлённая cookie действует до первоначальной границы в семь дней. Повторное использование старого токена отзывает эту сессию. Клиенту следует сериализовать обновления между вкладками и повторять запрос к API только один раз после ответа 401.
+
+`POST /api/auth/logout` отзывает сессию устройства и очищает cookie. После ответа 204 клиент удаляет JWT из памяти и закрывает соединение. Если выход не удалось подтвердить, интерфейс сообщает об этом. Удалённая сессия больше не выдаёт новые JWT. Уже выданные JWT остаются действительными до exp.
+
+При запуске Auth создаёт таблицы `refresh_sessions` и `refresh_tokens` в существующей базе без удаления пользователей. Первое продление становится доступным после нового входа. При следующих входах Auth удаляет истёкшие сессии порциями до 32 записей вместе со связанными хешами.
 
 ## WebSocket и RabbitMQ
 
-Используйте клиент SignalR с JSON, `skipNegotiation: true`, `HttpTransportType.WebSockets` и `accessTokenFactory`. Адрес хаба — `/hubs/notifications` на том же origin через прокси. При прямом подключении из Node.js укажите полный URL сервиса. После старта или переподключения вызовите `Resume(after_sequence)`, при первом входе передайте 0. Обработав `NotificationCreated`, сохраните курсор отдельно для пользователя и вызовите `Ack(sequence)`. При истечении JWT потребуется новый вход. Сейчас предусмотрена одна реплика Notification.
+Используйте клиент SignalR с JSON, `skipNegotiation: true`, `HttpTransportType.WebSockets` и `accessTokenFactory`. Адрес хаба — `/hubs/notifications` на том же origin через прокси. При прямом подключении из Node.js укажите полный URL сервиса. После старта или переподключения вызовите `Resume(after_sequence)`, при первом входе передайте 0. Обработав `NotificationCreated`, сохраните курсор отдельно для пользователя и вызовите `Ack(sequence)`. При обновлении JWT клиент переподключается с новым токеном и продолжает доставку с сохранённого курсора. Сейчас предусмотрена одна реплика Notification.
 
 При заданном `RABBITMQ_URL` Notification подписывается на `notifications.events` в обменнике `shop.events`. Docker Compose поднимает брокер и передаёт URL сервису. Для подключения существующего брокера задайте URL в окружении Notification.
 

@@ -106,7 +106,7 @@ services:
         SERVICE: AuthService
     restart: on-failure
     user: "${LOCAL_UID}:${LOCAL_GID}"
-    volumes: ["./.local-go/private.pem:/private.pem:ro"]
+    volumes: ["${REWEAR_STATE_DIR:-./.local-go}/private.pem:/private.pem:ro"]
     environment:
       ADDR: ":8080"
       DATABASE_URL: postgres://auth:${AUTH_DB_PASSWORD}@auth-db/auth_db?sslmode=disable
@@ -134,7 +134,7 @@ services:
         SERVICE: NotificationService
     restart: on-failure
     user: "${LOCAL_UID}:${LOCAL_GID}"
-    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    volumes: ["${REWEAR_STATE_DIR:-./.local-go}/public.pem:/public.pem:ro"]
     environment:
       JWT_PUBLIC_KEY_FILE: /public.pem
       DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD}@notification-db/notification_db?sslmode=disable
@@ -162,7 +162,7 @@ services:
         PROJECT: CatalogService/CatalogService.API
     restart: on-failure
     command: ["CatalogService.API.dll"]
-    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    volumes: ["${REWEAR_STATE_DIR:-./.local-go}/public.pem:/public.pem:ro"]
     environment:
       JWT_PUBLIC_KEY_FILE: /public.pem
       ConnectionStrings__CatalogDb: Host=catalog-db;Database=catalog_db;Username=catalog;Password=${CATALOG_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
@@ -192,7 +192,7 @@ services:
         PROJECT: CartService
     restart: on-failure
     command: ["CartService.dll"]
-    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    volumes: ["${REWEAR_STATE_DIR:-./.local-go}/public.pem:/public.pem:ro"]
     environment:
       JWT_PUBLIC_KEY_FILE: /public.pem
       DATABASE_URL: Host=cart-db;Database=cart_db;Username=cart;Password=${CART_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
@@ -220,7 +220,7 @@ services:
         PROJECT: OrderService
     restart: on-failure
     command: ["OrderService.dll"]
-    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    volumes: ["${REWEAR_STATE_DIR:-./.local-go}/public.pem:/public.pem:ro"]
     environment:
       JWT_PUBLIC_KEY_FILE: /public.pem
       DATABASE_URL: Host=order-db;Database=order_db;Username=order;Password=${ORDER_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5
@@ -248,7 +248,7 @@ services:
         PROJECT: ImageService
     restart: on-failure
     command: ["ImageService.dll"]
-    volumes: ["./.local-go/public.pem:/public.pem:ro"]
+    volumes: ["${REWEAR_STATE_DIR:-./.local-go}/public.pem:/public.pem:ro"]
     environment:
       JWT_PUBLIC_KEY_FILE: /public.pem
       DATABASE_URL: Host=image-db;Database=image_db;Username=image;Password=${IMAGE_DB_PASSWORD};Maximum Pool Size=8;GSS Encryption Mode=Disable;Keepalive=10;Timeout=3;Command Timeout=5

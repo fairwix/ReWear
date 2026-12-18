@@ -2,4 +2,4 @@
 set -eu
 cd "$(dirname "$0")/.."
 ./scripts/setup.sh
-exec docker compose --env-file .local-go/services.env -f compose.yaml "$@"
+exec docker compose --env-file "${REWEAR_STATE_DIR:-.local-go}/services.env" -f compose.yaml "$@"

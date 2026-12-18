@@ -10,7 +10,6 @@ import (
 	"net/mail"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/fairwix/ReWear/internal/api"
 	"github.com/golang-jwt/jwt/v5"
@@ -101,8 +100,14 @@ func routes(db *pgxpool.Pool, key *rsa.PrivateKey) http.Handler {
 			}
 		}
 	}
-	mux.HandleFunc("POST /api/auth/register", limited(a.register))
-	mux.HandleFunc("POST /api/auth/login", limited(a.login))
+	csrf := http.NewCrossOriginProtection()
+	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.Error(w, http.StatusForbidden, "INVALID_ORIGIN", "Недопустимый источник запроса")
+	}))
+	mux.Handle("POST /api/auth/register", csrf.Handler(limited(a.register)))
+	mux.Handle("POST /api/auth/login", csrf.Handler(limited(a.login)))
+	mux.Handle("POST /api/auth/refresh", csrf.Handler(http.HandlerFunc(a.refresh)))
+	mux.Handle("POST /api/auth/logout", csrf.Handler(http.HandlerFunc(a.logout)))
 	mux.HandleFunc("GET /api/auth/me", a.me)
 	return api.Server(db, mux)
 }
@@ -175,15 +180,7 @@ func (a auth) login(w http.ResponseWriter, r *http.Request) {
 		reject()
 		return
 	}
-	claims := api.Claims{Role: role, RegisteredClaims: jwt.RegisteredClaims{
-		Subject: id, Issuer: api.Issuer, Audience: jwt.ClaimStrings{api.Audience}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(api.Lifetime)),
-	}}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(a.key)
-	if err != nil {
-		api.Unavailable(w)
-		return
-	}
-	api.JSON(w, 200, map[string]any{"access_token": token, "expires_in": int(api.Lifetime.Seconds()), "user": map[string]string{"id": id, "role": role}})
+	a.startSession(w, r, account{ID: id, Role: role, Email: c.Email})
 }
 
 func (a auth) me(w http.ResponseWriter, r *http.Request) {

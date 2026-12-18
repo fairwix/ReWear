@@ -250,6 +250,9 @@ window.addEventListener('popstate', () => {
   render();
 });
 window.addEventListener('pageshow', (e) => {
-  if (e.persisted) reconcile().catch(report);
+  if (e.persisted) {
+    renewIfNeeded();
+    reconcile().catch(report);
+  }
 });
-render();
+startStore();

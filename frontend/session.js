@@ -35,7 +35,7 @@ const message = (n) =>
     OrderConfirmed: 'Заказ подтверждён · ' + money(n.payload.total_minor),
     OrderCancelled: 'Заказ отменён. ' + (reason[n.payload.reason] || ''),
   })[n.type];
-let session, socket, expiry, retry, toastTimer;
+let session, socket, renewalTimer, retry, toastTimer, refreshing;
 let bag = { items: [], total_minor: 0 };
 let generation = 0;
 const products = new Map();
@@ -85,19 +85,113 @@ function report(error) {
     alert.scrollIntoView({ block: 'nearest' });
   } else toast(text);
 }
+const sessionEvents = typeof BroadcastChannel === 'function' ? new BroadcastChannel('rewear-session') : null;
+// The HttpOnly cookie is shared by tabs. Serialize all writes to it, including
+// login and logout, so two simultaneous refreshes never reuse the same token.
+function withSessionLock(action) {
+  return navigator.locks ? navigator.locks.request('rewear-session', action) : action();
+}
+
+function requireCurrent(current) {
+  if (session !== current) throw new DOMException('Session changed', 'AbortError');
+}
+
+async function postSession(action, fields) {
+  const response = await fetch('/api/auth/' + action, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: fields ? JSON.stringify(fields) : undefined,
+    signal: AbortSignal.timeout(12000),
+  });
+  if (response.status === 401 && action === 'refresh') return null;
+  if (response.status === 204) return;
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token || !data.user?.id) {
+    throw new Error(data.error?.message || 'Не удалось обновить сеанс. Попробуйте ещё раз.');
+  }
+  return data;
+}
+
+function installSession(data) {
+  // Keep the object stable while rotating the JWT. Requests that were in
+  // flight still belong to this user and may finish normally.
+  session ??= {};
+  Object.assign(session, data, { email: data.user.email, expiresAt: Date.now() + data.expires_in * 1000 });
+  scheduleRenewal(data.expires_in * 1000 - 60000);
+  clearTimeout(retry);
+  socket?.close();
+  connect();
+}
+
+function scheduleRenewal(delay) {
+  clearTimeout(renewalTimer);
+  renewalTimer = setTimeout(() => refreshSession().catch(report), Math.max(1000, delay));
+}
+
+function refreshSession() {
+  if (refreshing) return refreshing;
+  const current = session;
+  refreshing = withSessionLock(async () => {
+    requireCurrent(current);
+    const data = await postSession('refresh');
+    requireCurrent(current);
+    if (!data || (current && data.user.id !== current.user.id)) {
+      if (current) {
+        clearSession();
+        toast('Войдите снова, чтобы продолжить');
+      }
+      return false;
+    }
+    installSession(data);
+    return true;
+  })
+    .catch((error) => {
+      if (current && session === current) scheduleRenewal(30000);
+      throw error;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+function renewIfNeeded() {
+  if (session && session.expiresAt - Date.now() <= 60000) refreshSession().catch(report);
+}
+window.addEventListener('online', renewIfNeeded);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) renewIfNeeded();
+});
+
 async function request(path, method = 'GET', body, headers = {}) {
   const current = session;
-  if (current) headers.Authorization = 'Bearer ' + current.access_token;
+  headers = { ...headers };
   if (body && !(body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(body);
   }
-  const response = await fetch('/api/' + path, { method, headers, body });
-  if (current !== session) throw new DOMException('Session changed', 'AbortError');
+  if (current && Date.now() >= current.expiresAt) await refreshSession();
+  requireCurrent(current);
+  const send = () => {
+    if (current) headers.Authorization = 'Bearer ' + current.access_token;
+    return fetch('/api/' + path, { method, headers, body });
+  };
+  const token = current?.access_token;
+  let response = await send();
+  requireCurrent(current);
+  // Only retry an explicit authentication failure, with the original body
+  // and Idempotency-Key. Network errors never repeat a purchase.
+  if (response.status === 401 && current && !path.startsWith('auth/')) {
+    if (token === current.access_token) await refreshSession();
+    requireCurrent(current);
+    response = await send();
+    requireCurrent(current);
+  }
   if (response.status === 204) return;
   const data = await response.json().catch(() => ({}));
+  requireCurrent(current);
   if (!response.ok) {
-    if (response.status === 401 && current) logout();
     throw new Error(data.error?.message || 'Сервис временно недоступен. Повторите попытку.');
   }
   return data;
@@ -138,22 +232,20 @@ function login(register = false, after = render) {
     e.preventDefault();
     submit(e.target, async (fields) => {
       if (register) await request('auth/register', 'POST', fields);
-      const result = await request('auth/login', 'POST', fields);
-      session = { ...result, email: fields.email };
-      expiry = setTimeout(() => {
-        logout();
-        toast('Войдите снова, чтобы продолжить');
-      }, result.expires_in * 1000);
+      await withSessionLock(async () => {
+        const result = await postSession('login', fields);
+        installSession(result);
+        sessionEvents?.postMessage('login');
+      });
       modal.close();
       header();
-      connect();
       await refreshCart();
       await after();
     });
   };
 }
-function logout() {
-  clearTimeout(expiry);
+function clearSession() {
+  clearTimeout(renewalTimer);
   clearTimeout(retry);
   session = null;
   socket?.close();
@@ -162,6 +254,31 @@ function logout() {
   $('#notice').hidden = true;
   modal.close();
   navigate('/');
+}
+async function logout() {
+  const current = session;
+  try {
+    await withSessionLock(async () => {
+      requireCurrent(current);
+      await postSession('logout');
+      clearSession();
+      sessionEvents?.postMessage('logout');
+    });
+  } catch (error) {
+    if (error.name !== 'AbortError') toast('Выход не выполнен. Проверьте соединение и повторите.');
+  }
+}
+sessionEvents?.addEventListener('message', (e) => {
+  if (session && (e.data === 'logout' || e.data === 'login')) clearSession();
+});
+
+async function startStore() {
+  try {
+    if (await refreshSession()) await refreshCart();
+  } catch (error) {
+    report(error);
+  }
+  await render();
 }
 let cartRevision = 0;
 async function refreshCart() {
@@ -174,6 +291,10 @@ async function refreshCart() {
 }
 function connect(attempt = 0) {
   if (!session) return;
+  if (Date.now() >= session.expiresAt) {
+    renewIfNeeded();
+    return;
+  }
   const current = session;
   const url = new URL('/hubs/notifications', location.origin);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';

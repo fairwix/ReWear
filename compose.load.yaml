@@ -1,0 +1,20 @@
+services:
+  lgtm:
+    # Local OTLP submission of docker stats. Mimir remains internal to Compose.
+    ports: ["127.0.0.1:14318:4318"]
+  k6:
+    profiles: [load]
+    image: grafana/k6:1.6.1
+    user: "${LOCAL_UID}:${LOCAL_GID}"
+    environment:
+      K6_PROMETHEUS_RW_SERVER_URL: http://lgtm:9090/api/v1/push
+      K6_PROMETHEUS_RW_TREND_STATS: "p(95),p(99)"
+      K6_PROMETHEUS_RW_PUSH_INTERVAL: 2s
+      K6_PROMETHEUS_RW_STALE_MARKERS: "true"
+      K6_NO_USAGE_REPORT: "true"
+    volumes:
+      - ./tests/load:/scripts:ro
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
